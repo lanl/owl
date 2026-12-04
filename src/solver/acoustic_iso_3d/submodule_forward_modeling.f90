@@ -38,6 +38,8 @@ contains
         integer :: i, j, k, l, t, ir, irx, iry, irz, rgx, rgy, rgz, kr
         real :: wmin, wmax, sr
         logical :: wnan
+        integer, dimension(6) :: block
+        real, dimension(2) :: v
 
         ! Prepare modeling
         call prepare_modeling(this)
@@ -45,7 +47,23 @@ contains
         call alloc_forward_wavefield
 
         ! Seismic data
-        call this%seis_p%init(nt=nt, dt=dt, nr=sgmtr%nr)
+        if (yn_compp) then
+            call this%seis_p%init(nt=nt, dt=dt, nr=sgmtr%nr)
+        end if
+        if (yn_compx) then
+            call this%seis_vx%init(nt=nt, dt=dt, nr=sgmtr%nr)
+        end if
+        if (yn_compy) then
+            call this%seis_vy%init(nt=nt, dt=dt, nr=sgmtr%nr)
+        end if
+        if (yn_compz) then
+            call this%seis_vz%init(nt=nt, dt=dt, nr=sgmtr%nr)
+        end if
+
+        ! The particle velocities lie half a cell off the pressure nodes, so their interpolation
+        ! points near the edges of the model reach into the PML; they are summed over all the points
+        ! a block updates, PML included
+        block = [nx1, nx2, ny1, ny2, nz1, nz2]
 
         ! Prepare boundary saving
         if (yn_reconstruct) then
@@ -71,33 +89,53 @@ contains
             ! collect_group sums the partial traces over the shot group. With a free surface
             ! (p = 0 on row 1), the interpolation points above it take the pressure mirrored
             ! about it, p(1 - k) = -p(1 + k), read from the rows below the surface (the rows
-            ! above it are the halo of the top block)
-            !$omp parallel do private(ir, irx, iry, irz, rgx, rgy, rgz, kr, sr)
+            ! above it are the halo of the top block). The particle velocities are sampled as the
+            ! transpose of their adjoint-source injection (source_value_3d): vx and vy are odd about
+            ! the free surface as p is, so their mirror images are subtracted, and vz is even, so
+            ! its mirror image is added
+            !$omp parallel do private(ir, irx, iry, irz, rgx, rgy, rgz, kr, sr, v)
             do ir = 1, sgmtr%nr
                 rgx = sgmtr%recr(ir)%gx
                 rgy = sgmtr%recr(ir)%gy
                 rgz = sgmtr%recr(ir)%gz
                 if (sgmtr%recr(ir)%weight /= 0) then
-                    do irz = -nkw, nkw
-                        kr = rgz + irz
-                        sr = 1.0
-                        if (yn_free_surface .and. kr < 1) then
-                            kr = 2 - kr
-                            sr = -1.0
-                        end if
-                        do iry = -nkw, nkw
-                            do irx = -nkw, nkw
-                                if (is_in_block(rgx + irx, rgy + iry, kr)) then
-                                    this%seis_p%trace(ir)%data(t) = this%seis_p%trace(ir)%data(t) &
-                                        + sr*p(rgx + irx, rgy + iry, kr) &
-                                        *sgmtr%recr(ir)%interp_ix(irx) &
-                                        *sgmtr%recr(ir)%interp_iy(iry) &
-                                        *sgmtr%recr(ir)%interp_iz(irz) &
-                                        *sgmtr%recr(ir)%weight
-                                end if
+                    if (yn_compp) then
+                        do irz = -nkw, nkw
+                            kr = rgz + irz
+                            sr = 1.0
+                            if (yn_free_surface .and. kr < 1) then
+                                kr = 2 - kr
+                                sr = -1.0
+                            end if
+                            do iry = -nkw, nkw
+                                do irx = -nkw, nkw
+                                    if (is_in_block(rgx + irx, rgy + iry, kr)) then
+                                        this%seis_p%trace(ir)%data(t) = this%seis_p%trace(ir)%data(t) &
+                                            + sr*p(rgx + irx, rgy + iry, kr) &
+                                            *sgmtr%recr(ir)%interp_ix(irx) &
+                                            *sgmtr%recr(ir)%interp_iy(iry) &
+                                            *sgmtr%recr(ir)%interp_iz(irz) &
+                                            *sgmtr%recr(ir)%weight
+                                    end if
+                                end do
                             end do
                         end do
-                    end do
+                    end if
+                    if (yn_compx) then
+                        v = source_value_3d(vx, sgmtr%recr(ir)%hx, rgy, rgz, sgmtr%recr(ir)%interp_hx, &
+                            sgmtr%recr(ir)%interp_iy, sgmtr%recr(ir)%interp_iz, .false., yn_free_surface, block)
+                        this%seis_vx%trace(ir)%data(t) = (v(1) - v(2))*sgmtr%recr(ir)%weight
+                    end if
+                    if (yn_compy) then
+                        v = source_value_3d(vy, rgx, sgmtr%recr(ir)%hy, rgz, sgmtr%recr(ir)%interp_ix, &
+                            sgmtr%recr(ir)%interp_hy, sgmtr%recr(ir)%interp_iz, .false., yn_free_surface, block)
+                        this%seis_vy%trace(ir)%data(t) = (v(1) - v(2))*sgmtr%recr(ir)%weight
+                    end if
+                    if (yn_compz) then
+                        v = source_value_3d(vz, rgx, rgy, sgmtr%recr(ir)%hz, sgmtr%recr(ir)%interp_ix, &
+                            sgmtr%recr(ir)%interp_iy, sgmtr%recr(ir)%interp_hz, .true., yn_free_surface, block)
+                        this%seis_vz%trace(ir)%data(t) = (v(1) + v(2))*sgmtr%recr(ir)%weight
+                    end if
                 end if
             end do
             !$omp end parallel do
@@ -192,13 +230,37 @@ contains
             call close_boundary_saving
         end if
 
-        ! Resample data if necessary
-        call this%seis_p%resamp(nnt=data_nt, ddt=data_dt)
-        call this%seis_p%collect_group
-
-        ! Output
-        if (rankid_group == 0) then
-            call this%seis_p%output(tidy(dir_synthetic)//'/shot_'//num2str(sgmtr%id)//'_seismogram_p.su')
+        ! Resample, sum the partial traces of the blocks, and output. On the staggered time grid,
+        ! the particle velocities recorded at a step are half a time step later than the pressure;
+        ! resampling them with the origin time -dt/2 puts every component on the time samples of
+        ! the pressure
+        if (yn_compp) then
+            call this%seis_p%resamp(nnt=data_nt, ddt=data_dt)
+            call this%seis_p%collect_group
+            if (rankid_group == 0) then
+                call this%seis_p%output(tidy(dir_synthetic)//'/shot_'//num2str(sgmtr%id)//'_seismogram_p.su')
+            end if
+        end if
+        if (yn_compx) then
+            call this%seis_vx%resamp(nnt=data_nt, ddt=data_dt, oot=-0.5*dt)
+            call this%seis_vx%collect_group
+            if (rankid_group == 0) then
+                call this%seis_vx%output(tidy(dir_synthetic)//'/shot_'//num2str(sgmtr%id)//'_seismogram_x.su')
+            end if
+        end if
+        if (yn_compy) then
+            call this%seis_vy%resamp(nnt=data_nt, ddt=data_dt, oot=-0.5*dt)
+            call this%seis_vy%collect_group
+            if (rankid_group == 0) then
+                call this%seis_vy%output(tidy(dir_synthetic)//'/shot_'//num2str(sgmtr%id)//'_seismogram_y.su')
+            end if
+        end if
+        if (yn_compz) then
+            call this%seis_vz%resamp(nnt=data_nt, ddt=data_dt, oot=-0.5*dt)
+            call this%seis_vz%collect_group
+            if (rankid_group == 0) then
+                call this%seis_vz%output(tidy(dir_synthetic)//'/shot_'//num2str(sgmtr%id)//'_seismogram_z.su')
+            end if
         end if
 
         call mpibarrier_group

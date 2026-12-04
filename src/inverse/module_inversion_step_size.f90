@@ -292,8 +292,8 @@ contains
         real, allocatable, dimension(:) :: err_trc_13, err_trc_23, weight
         real :: dd
         real, allocatable, dimension(:, :, :) :: data_obs, data_syn, data_syn_prev
-        real, allocatable :: data1(:), data3(:, :, :)
-        real, allocatable, dimension(:, :) :: dsyn2, dobs2, dsyn2_prev
+        real, allocatable :: data1(:), data2(:, :), data3(:, :, :)
+        real, allocatable, dimension(:, :) :: dsyn2, dobs2, dsyn2_prev, coord
         real, allocatable, dimension(:) :: norm_obs, norm_syn, norm_syn_prev
         real :: m_obs, m_syn, m_syn_prev
         real :: amp_obs, amp_syn, amp_syn_prev
@@ -572,6 +572,34 @@ contains
                 call compute_adjsrc_dtw(data_obs, data_syn_prev, dt_base, weight, data3, err_trc_13)
                 sum1 = sum1 + sum(err_trc_23*err_trc_13)
                 sum2 = sum2 + sum(err_trc_23**2)
+
+            case ('dd-traveltime', 'dd-adaptive')
+                ! For the double-difference misfits, the misfit is computed shot gather by shot gather
+                ! between pairs of receivers
+
+                coord = zeros(3, nr)
+                do i = 1, nr
+                    coord(:, i) = [gmtr(set_gmtrid(srcindex))%recr(i)%x, &
+                        gmtr(set_gmtrid(srcindex))%recr(i)%y, gmtr(set_gmtrid(srcindex))%recr(i)%z]
+                end do
+
+                data2 = zeros(1, nr)
+
+                do ic = 1, nc
+                    if (misfit_type == 'dd-traveltime') then
+                        call compute_adjsrc_dd_traveltime(data_syn(:, :, ic), data_syn_prev(:, :, ic), dt_base, &
+                            weight, coord, data2, err_trc_23)
+                        call compute_adjsrc_dd_traveltime(data_obs(:, :, ic), data_syn_prev(:, :, ic), dt_base, &
+                            weight, coord, data2, err_trc_13)
+                    else
+                        call compute_adjsrc_dd_adaptive(data_syn(:, :, ic), data_syn_prev(:, :, ic), dt_base, &
+                            weight, coord, data2, err_trc_23)
+                        call compute_adjsrc_dd_adaptive(data_obs(:, :, ic), data_syn_prev(:, :, ic), dt_base, &
+                            weight, coord, data2, err_trc_13)
+                    end if
+                    sum1 = sum1 + sum(err_trc_23*err_trc_13)
+                    sum2 = sum2 + sum(err_trc_23**2)
+                end do
 
         end select
 

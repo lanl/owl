@@ -260,6 +260,8 @@ module mod_parameters
     logical :: yn_reconstruct
 
     real :: tlag_max
+    real :: dd_max_distance = float_huge
+    real :: dd_min_cc = 0.5
     character(len=32) :: penalty_method = 'linear'
     real :: penalty_power = 1.0
     real :: deconv_eps = 0.1
@@ -550,6 +552,8 @@ contains
 
         call readpar_string(file_parameter, 'misfit_type', misfit_type, 'waveform')
         call readpar_float(file_parameter, 'tlag_max', tlag_max, 0.1*tmax)
+        call readpar_float(file_parameter, 'dd_max_distance', dd_max_distance, float_huge)
+        call readpar_float(file_parameter, 'dd_min_cc', dd_min_cc, 0.5)
         call readpar_int(file_parameter, 'adj_nt', adj_nt, nt)
         call readpar_float(file_parameter, 'envelope_power', envelope_p, 2.0)
         call readpar_string(file_parameter, 'penalty_method', penalty_method, 'linear')
@@ -675,24 +679,6 @@ contains
                 call readpar_nstring(file_parameter, 'data_name', data_name, ['x', 'y', 'z'])
 #endif
 
-                if (any(data_name == 'x')) then
-                    yn_compx = .true.
-                else
-                    yn_compx = .false.
-                end if
-
-                if (any(data_name == 'y')) then
-                    yn_compy = .true.
-                else
-                    yn_compy = .false.
-                end if
-
-                if (any(data_name == 'z')) then
-                    yn_compz = .true.
-                else
-                    yn_compz = .false.
-                end if
-
         end select
 
         ndata = size(data_name)
@@ -700,6 +686,12 @@ contains
         call assert(ndata >= 1, ' <read_parameter> Error: data_name is empty. ')
         call assert(all_in(data_name, ['x', 'y', 'z', 'p']), &
             ' <read_parameter> Error: data_name must be in x, y, z, p. ')
+
+        ! Data components
+        yn_compx = any(data_name == 'x')
+        yn_compy = any(data_name == 'y')
+        yn_compz = any(data_name == 'z')
+        yn_compp = any(data_name == 'p')
 
     end subroutine read_parameters
 

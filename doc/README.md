@@ -153,6 +153,8 @@ The `time` values can be irregularly sampled, although in practice they are usua
 
 For FWI applications, due to historical limitations of SU headers, we do not use SU to store source-receiver geometry information. Therefore, in the provided observed data, the SU files can have null headers (except time-related headers like sampling interval and number of samples), but the number of receivers must be consistent with the geometry file. Future versions of `OWL` may use a more flexible data format for I/O.  
 
+`OWL` reads the number of samples and the sampling interval from the first trace header. The SU field `dt` holds whole microseconds up to 65.535 ms, so `OWL` also writes the exact interval in seconds to `d1` and uses `d1` when `dt` is zero or within 1 µs of it. For more than 65535 samples, `OWL` writes the number of samples to bytes 233-236.
+
 The parameters for defining source-receiver geometry are summarized below: 
 
 #### > Geometry file
@@ -331,13 +333,20 @@ The names are literal and case-sensitive in the parameter file. `OWL` can use th
 
 ### Data and data processing
 
-`OWL` reads and writes one SU file per shot and component, using names such as `shot_1_seismogram_z.su`. The active components are controlled by `data_name`; acoustic media default to pressure (`p`), 2-D elastic media to `x z`, and 3-D elastic media to `x y z`.
+`OWL` reads and writes one SU file per shot and component, using names such as `shot_1_seismogram_z.su`. `data_name` selects the components: `p` is the pressure, and `x`, `y` and `z` are the particle velocities.
+
+| Medium | Components | Default |
+|--------|------------|---------|
+| Acoustic, 2-D | `p`, `x`, `z` | `p` |
+| Acoustic, 3-D | `p`, `x`, `y`, `z` | `p` |
+| Elastic, 2-D | `x`, `z` | `x z` |
+| Elastic, 3-D | `x`, `y`, `z` | `x y z` |
 
 #### > Data Components and Snapshots
 
 | Parameter | Type | Description | Default | Required |
 |-----------|------|-------------|---------|----------|
-| `data_name` | string list | Data components to model or invert: `x`, `y`, `z`, and/or `p` | medium dependent | no |
+| `data_name` | string list | Data components to model or invert; see the table above | medium dependent | no |
 | `snaps` | float list | Wavefield snapshot schedule in the form `snapshot_begin, snapshot_interval, snapshot_end`; intermediate snapshot times are computed automatically. `[-1.0]` disables requested snapshots | `[-1.0]` | no |
 
 #### > Processing Lists
@@ -477,7 +486,7 @@ Parameters with defaults, such as `rho`, are loaded from `model_update` or `mode
 
 #### > Misfit Parameters
 
-`OWL` computes adjoint sources from the selected `misfit_type`. Before computing the misfit, traces are skipped when the receiver weight is zero, the observed or synthetic trace norm is zero, or either trace norm is below `trace_discard_threshold` times the maximum trace norm for that component.
+`OWL` computes adjoint sources from the selected `misfit_type`. Before computing the misfit, traces are skipped when the receiver weight is zero, the observed or synthetic trace norm is zero, or either trace norm is below `trace_discard_threshold` times the maximum trace norm for that component. Set `trace_discard_threshold = 0` to keep traces whose synthetic vanishes by symmetry, such as the horizontal components at receivers directly above a source in a laterally uniform model.
 
 Available misfit types are:
 
@@ -492,6 +501,8 @@ Available misfit types are:
 | `adaptive-spacetime` | Space-time adaptive misfit using a local trace window around each receiver | `adaptive_half_window`, `tlag_max`, `penalty_method`, `penalty_power`, `deconv_eps`, `adj_nt`, `trace_discard_threshold` |
 | `dtw` | Generalized dynamic-time-warping misfit, computed component by component for each shot gather | all `dtw_*` parameters, `tlag_max`, `adj_nt`, `trace_discard_threshold` |
 | `dtw-vector` | Vector generalized dynamic-time-warping misfit, computed with all components together | all `dtw_*` parameters, `tlag_max`, `adj_nt`, `trace_discard_threshold` |
+| `dd-traveltime` | Double-difference cross-correlation traveltime misfit between the receivers of each shot gather | `dd_max_distance`, `dd_min_cc`, `adj_nt`, `trace_discard_threshold` |
+| `dd-adaptive` | Double-difference AWI: penalizes the odd part of the cross-correlation of the AWI filters of each receiver pair | `dd_max_distance`, `tlag_max`, `penalty_method`, `penalty_power`, `deconv_eps`, `adj_nt`, `trace_discard_threshold` |
 
 Unknown `misfit_type` values fall back to `waveform` inside the component-by-component branch.
 
@@ -499,6 +510,8 @@ Unknown `misfit_type` values fall back to `waveform` inside the component-by-com
 |-----------|------|-------------|---------|----------|
 | `tlag_max` | float | Maximum time lag for lag-based misfits | `0.1*tmax` | no |
 | `adj_nt` | integer | Number of samples used internally for adjoint-source/misfit calculations; if positive and different from the data length, traces are resampled for the calculation and the adjoint source is resampled back | `nt` | no |
+| `dd_max_distance` | float | Largest distance between the two receivers of a pair for `dd-traveltime` and `dd-adaptive` | all pairs | no |
+| `dd_min_cc` | float | Smallest normalized cross-correlation of the observed traces of a pair for `dd-traveltime` | `0.5` | no |
 | `envelope_power` | float | Envelope exponent read by the parameter module; currently not used by the adjoint-source routines listed here | `2.0` | no |
 | `penalty_method` | string | Penalty function for AWI/LAWI/adaptive-space-time matching-filter lags: `linear`, `power`, `gaussian`, or `exp` | `linear` | no |
 | `penalty_power` | float | Power used by `power`, `gaussian`, and `exp` lag penalties | `1.0` | no |
@@ -507,6 +520,8 @@ Unknown `misfit_type` values fall back to `waveform` inside the component-by-com
 | `adaptive_half_window` | integer | Half-window, in receiver traces, used by `adaptive-spacetime` | `3` | no |
 | `yn_average_misfit` | logical | Read by the parameter module; not applied in `module_inversion_adjoint_source.f90` | `.false.` | no |
 | `trace_discard_threshold` | float | Discard extremely small-amplitude traces below this threshold | `1.0e-6` | no |
+
+The double-difference misfits compare receivers of the same shot, so origin-time errors and the source wavelet cancel. Use them when the origin times or wavelets are uncertain, as for earthquakes and microseismic events. `dd-traveltime` suits a single arrival with similar waveforms across the receivers. `dd-adaptive` uses all arrivals within `tlag_max` and allows polarity changes across the receivers. Their cost grows with the number of receiver pairs; `dd_max_distance` limits it. See `example/inverse_2d/double_difference`.
 
 For DTW-based misfit, there are several dedicated parameters. The DTW misfits estimate a time-shift field `tau` that warps observed data toward synthetic data. For `misfit_type = dtw`, each component is processed independently. For `misfit_type = dtw-vector`, all selected components are processed together with a shared time-shift field. When adjoint sources are saved, `dtw` also writes `shot_<sid>_time_shift_<component>.su`; `dtw-vector` writes `shot_<sid>_time_shift.su`.
 

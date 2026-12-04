@@ -83,6 +83,10 @@ module acoustic_iso_2d_vars
 
     logical :: yn_energy_precond = .true.
 
+    logical :: yn_compp = .true.
+    logical :: yn_compx = .false.
+    logical :: yn_compz = .false.
+
     character(len=1024) :: dir_synthetic, dir_snapshot, dir_working, dir_adjoint
 
 contains
@@ -167,6 +171,10 @@ contains
         verbose = this%verbose
         yn_free_surface = this%free_surface
         yn_reconstruct = this%reconstruct
+
+        yn_compp = this%compp
+        yn_compx = this%compx
+        yn_compz = this%compz
 
         dir_synthetic = this%dir_synthetic
         dir_adjoint = this%dir_adjoint

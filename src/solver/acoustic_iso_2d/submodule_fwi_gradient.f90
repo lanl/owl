@@ -38,6 +38,7 @@ contains
         integer :: l, ir, t
         real :: amp
         type(grid2) :: grd
+        real, allocatable, dimension(:) :: scale_v
 
         yn_energy_precond = this%energy_precond
 
@@ -46,8 +47,35 @@ contains
         call alloc_forward_wavefield
         call alloc_adjoint_wavefield
 
-        call this%seis_pr%load(tidy(dir_adjoint)//'/shot_'//tidy(num2str(sgmtr%id))//'_seismogram_p.su')
-        call this%seis_pr%resamp(nnt=nt, ddt=dt)
+        ! Adjoint sources; those of the particle velocities are resampled onto the time levels of the
+        ! particle velocities, half a time step after those of the pressure (see compute_forward)
+        if (yn_compp) then
+            call this%seis_pr%load(tidy(dir_adjoint)//'/shot_'//tidy(num2str(sgmtr%id))//'_seismogram_p.su')
+            call this%seis_pr%resamp(nnt=nt, ddt=dt)
+        end if
+        if (yn_compx) then
+            call this%seis_vxr%load(tidy(dir_adjoint)//'/shot_'//tidy(num2str(sgmtr%id))//'_seismogram_x.su')
+            call this%seis_vxr%resamp(nnt=nt, ddt=dt, oot=0.5*dt)
+        end if
+        if (yn_compz) then
+            call this%seis_vzr%load(tidy(dir_adjoint)//'/shot_'//tidy(num2str(sgmtr%id))//'_seismogram_z.su')
+            call this%seis_vzr%resamp(nnt=nt, ddt=dt, oot=0.5*dt)
+        end if
+
+        ! Scale of the particle-velocity adjoint sources at each receiver. The exact adjoint of the
+        ! receiver sampling injects the pressure residual times the bulk modulus K and the velocity
+        ! residuals divided by the density rho. The pressure residual is injected as it is, which
+        ! scales the adjoint wavefield by 1/K, so with pressure data the velocity residuals are
+        ! divided by rho*K to keep the relative weights of the components
+        scale_v = zeros(sgmtr%nr)
+        do ir = 1, sgmtr%nr
+            if (sgmtr%recr(ir)%weight /= 0) then
+                scale_v(ir) = 1.0/rho(sgmtr%recr(ir)%gx, sgmtr%recr(ir)%gz)
+                if (yn_compp) then
+                    scale_v(ir) = scale_v(ir)/bk(sgmtr%recr(ir)%gx, sgmtr%recr(ir)%gz)
+                end if
+            end if
+        end do
 
         call alloc_array(prev_p, [1, nx, 1, nz], pad=pml + fdhalf)
         call alloc_array(prev_vx, [1, nx, 1, nz], pad=pml + fdhalf)
@@ -131,15 +159,27 @@ contains
                 end if
             end if
 
-            ! Add the adjoint sources: the data residuals as pressure sources at the receivers,
-            ! with their mirror images under a free surface (p is odd about the surface), the
-            ! transpose of the receiver sampling. Adjacent receivers may add to the same grid points,
-            ! hence the serial loop over receivers.
+            ! Add the adjoint sources: the data residuals as pressure sources (p) and forces (vx, vz)
+            ! at the receivers, with their mirror images under a free surface (p and vx are odd
+            ! about the surface, vz is even), the transpose of the receiver sampling. Adjacent
+            ! receivers may add to the same grid points, hence the serial loop over receivers.
             do ir = 1, sgmtr%nr
                 if (sgmtr%recr(ir)%weight /= 0) then
-                    amp = this%seis_pr%trace(ir)%data(t)*sgmtr%recr(ir)%weight
-                    call add_source_value_2d(pr, sgmtr%recr(ir)%gx, sgmtr%recr(ir)%gz, &
-                        sgmtr%recr(ir)%interp_ix, sgmtr%recr(ir)%interp_iz, amp, -amp, .false., yn_free_surface)
+                    if (yn_compp) then
+                        amp = this%seis_pr%trace(ir)%data(t)*sgmtr%recr(ir)%weight
+                        call add_source_value_2d(pr, sgmtr%recr(ir)%gx, sgmtr%recr(ir)%gz, &
+                            sgmtr%recr(ir)%interp_ix, sgmtr%recr(ir)%interp_iz, amp, -amp, .false., yn_free_surface)
+                    end if
+                    if (yn_compx) then
+                        amp = this%seis_vxr%trace(ir)%data(t)*sgmtr%recr(ir)%weight*scale_v(ir)
+                        call add_source_value_2d(vxr, sgmtr%recr(ir)%hx, sgmtr%recr(ir)%gz, &
+                            sgmtr%recr(ir)%interp_hx, sgmtr%recr(ir)%interp_iz, amp, -amp, .false., yn_free_surface)
+                    end if
+                    if (yn_compz) then
+                        amp = this%seis_vzr%trace(ir)%data(t)*sgmtr%recr(ir)%weight*scale_v(ir)
+                        call add_source_value_2d(vzr, sgmtr%recr(ir)%gx, sgmtr%recr(ir)%hz, &
+                            sgmtr%recr(ir)%interp_ix, sgmtr%recr(ir)%interp_hz, amp, amp, .true., yn_free_surface)
+                    end if
                 end if
             end do
 

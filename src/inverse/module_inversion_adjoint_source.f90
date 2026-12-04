@@ -1,5 +1,5 @@
 !
-! © 2025. Triad National Security, LLC. All rights reserved.
+! © 2025-2026. Triad National Security, LLC. All rights reserved.
 !
 ! This program was produced under U.S. Government contract 89233218CNA000001
 ! for Los Alamos National Laboratory (LANL), which is operated by
@@ -980,6 +980,634 @@ contains
     end subroutine
 
     !
+    !> Value, first and second derivatives at lag tau of the cross-correlation
+    !> C(tau) = sum_k a(t_k + tau) b(t_k) of two traces zero-padded to m samples, from their half
+    !> cross-spectrum x(0:nk) = A(0:nk)*conjg(B(0:nk)) with the Nyquist bin removed; the traces
+    !> are interpolated trigonometrically, and w(k) = 2*pi*k/(m*d) for k = 1, ..., nk
+    !
+    subroutine dd_corr_eval(x, w, m, tau, c0, c1, c2)
+
+        double complex, dimension(0:), intent(in) :: x
+        double precision, dimension(:), intent(in) :: w
+        integer, intent(in) :: m
+        double precision, intent(in) :: tau
+        double precision, intent(out) :: c0, c1, c2
+
+        double complex :: z, zk, t
+        integer :: k
+
+        ! exp(i*w(k)*tau) by recurrence
+        z = exp(dcmplx(0.0d0, w(1)*tau))
+        zk = dcmplx(1.0d0, 0.0d0)
+        c0 = 0.0d0
+        c1 = 0.0d0
+        c2 = 0.0d0
+        do k = 1, size(w)
+            zk = zk*z
+            t = x(k)*zk
+            c0 = c0 + dble(t)
+            c1 = c1 - w(k)*aimag(t)
+            c2 = c2 - w(k)**2*dble(t)
+        end do
+        c0 = (dble(x(0)) + 2.0d0*c0)/m
+        c1 = 2.0d0*c1/m
+        c2 = 2.0d0*c2/m
+
+    end subroutine dd_corr_eval
+
+    !
+    !> Lag tau of the maximum of C(tau) = sum_k a(t_k + tau) b(t_k) for the half spectra fa and fb
+    !> of two traces of n samples zero-padded to m samples; the integer lags |l| < n are searched
+    !> with an inverse FFT, and Newton iterations on C'(tau) = 0 refine the lag within one sample of
+    !> the integer peak; c0 and c2 are C and C'' at tau, and c2 < 0 at a maximum
+    !
+    subroutine dd_pair_lag(fa, fb, w, m, n, d, tau, c0, c2)
+
+        double complex, dimension(0:), intent(in) :: fa, fb
+        double precision, dimension(:), intent(in) :: w
+        integer, intent(in) :: m, n
+        double precision, intent(in) :: d
+        double precision, intent(out) :: tau, c0, c2
+
+        double complex, allocatable, dimension(:) :: x, xf
+        double precision, allocatable, dimension(:) :: c
+        double precision :: tau0, c1, step, cmax
+        integer :: nk, k, l, l0, iter
+
+        nk = size(w)
+
+        allocate (x(0:nk))
+        x = fa(0:nk)*conjg(fb(0:nk))
+
+        ! Correlation at the integer lags; lag l is at index modulo(l, m) + 1
+        allocate (xf(1:m))
+        xf = dcmplx(0.0d0, 0.0d0)
+        xf(1) = x(0)
+        do k = 1, nk
+            xf(k + 1) = x(k)
+            xf(m - k + 1) = conjg(x(k))
+        end do
+        c = ifft(xf, real=.true.)
+
+        cmax = -double_huge
+        l0 = 0
+        do l = -(n - 1), n - 1
+            if (c(modulo(l, m) + 1) > cmax) then
+                cmax = c(modulo(l, m) + 1)
+                l0 = l
+            end if
+        end do
+
+        ! Newton iterations on the trigonometric interpolant
+        tau0 = l0*d
+        tau = tau0
+        do iter = 1, 30
+            call dd_corr_eval(x, w, m, tau, c0, c1, c2)
+            if (c2 >= 0.0d0) then
+                exit
+            end if
+            step = -c1/c2
+            if (abs(tau + step - tau0) > d) then
+                exit
+            end if
+            tau = tau + step
+            if (abs(step) < 1.0d-10*d) then
+                exit
+            end if
+        end do
+        call dd_corr_eval(x, w, m, tau, c0, c1, c2)
+
+    end subroutine dd_pair_lag
+
+    !
+    !> Double-difference cross-correlation traveltime misfit between the receivers of a shot gather;
+    !> the method is developed by
+    !>    Yuan, Simons and Tromp, 2016:
+    !>    Double-difference adjoint seismic tomography
+    !>    Geophysical Journal International, doi: 10.1093/gji/ggw233
+    !>
+    !>   For a pair of receivers (i, j) of the gather, the differential traveltime of the traces u_i
+    !>   and u_j is the lag of the maximum of their cross-correlation,
+    !>      dt_ij[u] = argmax_tau C_ij(tau),   C_ij(tau) = sum_k u_i(t_k + tau) u_j(t_k),
+    !>   which is positive when the arrival at receiver i is later than at receiver j. The traces are
+    !>   zero-padded to m = next_power_235(2*n) samples and interpolated trigonometrically (the
+    !>   Nyquist bin is removed); the integer lags |l| < n are searched, and Newton iterations refine
+    !>   the lag below the sample interval, so dt_ij is the exact maximum of the interpolant and the
+    !>   adjoint source below is the exact gradient. The misfit is
+    !>      chi = sum over pairs of r_ij**2,   r_ij = dt_ij[d_syn] - dt_ij[d_obs],
+    !>   and the adjoint source, half the gradient of chi as for the L2 misfit, is
+    !>      a_i(t) = a_i(t) - r_ij*ds_j/dt(t - dt_ij)/N_ij,  a_j(t) = a_j(t) + r_ij*ds_i/dt(t + dt_ij)/N_ij,
+    !>   with dt_ij = dt_ij[d_syn] and N_ij = -C''_ij(dt_ij) > 0 for the synthetic traces. Each
+    !>   receiver of a pair gets half of r_ij**2 in val_misfit.
+    !>
+    !>   A common time shift of all traces of a gather (an origin-time error), a different gain on
+    !>   each trace, and a common source wavelet (for pure delays of one wavelet) do not change
+    !>   dt_ij, so the misfit is blind to them. With all pairs and pure delays, chi equals
+    !>   nr*sum_i (r_i - mean(r))**2 for the absolute traveltime residuals r_i, that is, the
+    !>   traveltime misfit with the origin time of the shot eliminated by least squares; the mean
+    !>   residual of a shot is the information that the misfit discards.
+    !>
+    !>   A pair (i, j) enters the misfit when both traces are valid (weight /= 0), the receivers are
+    !>   at most dd_max_distance apart, both lags are maxima, and the normalized correlation of the
+    !>   observed pair at its lag is at least dd_min_cc; the pair set therefore depends only on the
+    !>   geometry and the observed data.
+    !
+    subroutine compute_adjsrc_dd_traveltime(seis_obs, seis_syn, d, weight, coord, seis_adj, val_misfit)
+
+        real, dimension(:, :), intent(in) :: seis_obs, seis_syn
+        real, intent(in) :: d
+        real, dimension(:), intent(in) :: weight
+        real, dimension(:, :), intent(in) :: coord
+        real, dimension(:, :), intent(out) :: seis_adj
+        real, dimension(:), intent(out) :: val_misfit
+
+        integer :: n, nr, nn, m, nk, np, i, j, k, p, q
+        double precision :: dd, dmax2, cobs, c2obs, csyn, c2syn, sgn, coef
+        double precision, allocatable, dimension(:) :: w, eobs, tobs, tsyn, nrm, valid, misfit, adj
+        double complex, allocatable, dimension(:, :) :: fobs, fsyn
+        double complex, allocatable, dimension(:) :: fa, ff
+        double complex :: z, zk
+        integer, allocatable, dimension(:, :) :: pairs
+        integer, allocatable, dimension(:) :: npt, ipt, plist
+        real, allocatable, dimension(:) :: trace
+
+        n = size(seis_obs, 1)
+        nr = size(seis_obs, 2)
+
+        seis_adj = 0.0
+        val_misfit = 0.0
+
+        if (adj_nt > 0) then
+            nn = adj_nt
+            dd = (n - 1.0d0)*d/(nn - 1.0d0)
+        else
+            nn = n
+            dd = d
+        end if
+
+        ! Zero padding such that the correlation does not wrap around for any lag |l| < nn
+        m = next_power_235(2*nn)
+        nk = (m - 1)/2
+        allocate (w(1:nk))
+        do k = 1, nk
+            w(k) = 2.0d0*const_pi*k/(m*dd)
+        end do
+
+        ! Half spectra of all valid traces, and the energies of the observed traces
+        allocate (fobs(0:nk, 1:nr), fsyn(0:nk, 1:nr), eobs(1:nr))
+        fobs = dcmplx(0.0d0, 0.0d0)
+        fsyn = dcmplx(0.0d0, 0.0d0)
+        eobs = 0.0d0
+
+        !$omp parallel do private(i, trace, ff) schedule(dynamic)
+        do i = 1, nr
+            if (weight(i) /= 0) then
+                if (nn /= n) then
+                    trace = interp_to(seis_obs(:, i), nn, method='cubic')
+                else
+                    trace = seis_obs(:, i)
+                end if
+                ff = fft(dble(trace), m)
+                fobs(:, i) = ff(1:nk + 1)
+                eobs(i) = (abs(ff(1))**2 + 2.0d0*sum(abs(ff(2:nk + 1))**2))/m
+                if (nn /= n) then
+                    trace = interp_to(seis_syn(:, i), nn, method='cubic')
+                else
+                    trace = seis_syn(:, i)
+                end if
+                ff = fft(dble(trace), m)
+                fsyn(:, i) = ff(1:nk + 1)
+            end if
+        end do
+        !$omp end parallel do
+
+        ! Receiver pairs within dd_max_distance
+        dmax2 = dble(dd_max_distance)**2
+        np = 0
+        do i = 1, nr - 1
+            if (weight(i) == 0) then
+                cycle
+            end if
+            do j = i + 1, nr
+                if (weight(j) /= 0 .and. sum((dble(coord(:, i)) - dble(coord(:, j)))**2) <= dmax2) then
+                    np = np + 1
+                end if
+            end do
+        end do
+
+        if (np == 0) then
+            return
+        end if
+
+        allocate (pairs(1:2, 1:np))
+        np = 0
+        do i = 1, nr - 1
+            if (weight(i) == 0) then
+                cycle
+            end if
+            do j = i + 1, nr
+                if (weight(j) /= 0 .and. sum((dble(coord(:, i)) - dble(coord(:, j)))**2) <= dmax2) then
+                    np = np + 1
+                    pairs(:, np) = [i, j]
+                end if
+            end do
+        end do
+
+        ! Differential traveltimes of the observed and synthetic pairs; the ranks of a group share the pairs
+        allocate (tobs(1:np), tsyn(1:np), nrm(1:np), valid(1:np))
+        tobs = 0.0d0
+        tsyn = 0.0d0
+        nrm = 0.0d0
+        valid = 0.0d0
+
+        !$omp parallel do private(p, i, j, cobs, c2obs, csyn, c2syn) schedule(dynamic)
+        do p = 1, np
+
+            if (mod(p - 1, nrank_group) /= rankid_group) then
+                cycle
+            end if
+
+            i = pairs(1, p)
+            j = pairs(2, p)
+
+            call dd_pair_lag(fobs(:, i), fobs(:, j), w, m, nn, dd, tobs(p), cobs, c2obs)
+            if (c2obs >= 0.0d0 .or. cobs < dd_min_cc*sqrt(eobs(i)*eobs(j))) then
+                cycle
+            end if
+
+            call dd_pair_lag(fsyn(:, i), fsyn(:, j), w, m, nn, dd, tsyn(p), csyn, c2syn)
+            if (c2syn >= 0.0d0) then
+                cycle
+            end if
+
+            nrm(p) = -c2syn
+            valid(p) = 1.0d0
+
+        end do
+        !$omp end parallel do
+
+        call mpibarrier_group
+        call allreduce_array_group(tobs)
+        call allreduce_array_group(tsyn)
+        call allreduce_array_group(nrm)
+        call allreduce_array_group(valid)
+
+        ! Valid pairs of each trace, in compressed rows: plist(ipt(i):ipt(i + 1) - 1)
+        allocate (npt(1:nr), ipt(1:nr + 1))
+        npt = 0
+        do p = 1, np
+            if (valid(p) /= 0) then
+                npt(pairs(1, p)) = npt(pairs(1, p)) + 1
+                npt(pairs(2, p)) = npt(pairs(2, p)) + 1
+            end if
+        end do
+        ipt(1) = 1
+        do i = 1, nr
+            ipt(i + 1) = ipt(i) + npt(i)
+        end do
+        allocate (plist(1:max(1, ipt(nr + 1) - 1)))
+        npt = 0
+        do p = 1, np
+            if (valid(p) /= 0) then
+                do q = 1, 2
+                    i = pairs(q, p)
+                    plist(ipt(i) + npt(i)) = p
+                    npt(i) = npt(i) + 1
+                end do
+            end if
+        end do
+
+        ! Misfit and adjoint source of each trace
+        allocate (misfit(1:nr))
+        misfit = 0.0d0
+
+        !$omp parallel do private(i, j, k, p, q, sgn, coef, z, zk, fa, ff, adj) schedule(dynamic)
+        do i = trace_in_group_rank(rankid_group, 1), trace_in_group_rank(rankid_group, 2)
+
+            if (npt(i) == 0) then
+                cycle
+            end if
+
+            if (yn_save_adjsrc) then
+                allocate (fa(0:nk))
+                fa = dcmplx(0.0d0, 0.0d0)
+            end if
+
+            do q = ipt(i), ipt(i + 1) - 1
+
+                p = plist(q)
+                misfit(i) = misfit(i) + 0.5d0*(tsyn(p) - tobs(p))**2
+
+                if (yn_save_adjsrc) then
+                    ! As the first receiver of the pair, ds_j/dt(t - dt_ij); as the second, ds_j/dt(t + dt_ij)
+                    if (pairs(1, p) == i) then
+                        j = pairs(2, p)
+                        sgn = -1.0d0
+                    else
+                        j = pairs(1, p)
+                        sgn = 1.0d0
+                    end if
+                    coef = sgn*(tsyn(p) - tobs(p))/nrm(p)
+                    z = exp(dcmplx(0.0d0, sgn*w(1)*tsyn(p)))
+                    zk = dcmplx(1.0d0, 0.0d0)
+                    do k = 1, nk
+                        zk = zk*z
+                        fa(k) = fa(k) + coef*dcmplx(0.0d0, w(k))*fsyn(k, j)*zk
+                    end do
+                end if
+
+            end do
+
+            if (yn_save_adjsrc) then
+                allocate (ff(1:m))
+                ff = dcmplx(0.0d0, 0.0d0)
+                do k = 1, nk
+                    ff(k + 1) = fa(k)
+                    ff(m - k + 1) = conjg(fa(k))
+                end do
+                adj = ifft(ff, real=.true.)
+                if (nn /= n) then
+                    seis_adj(:, i) = interp_to(real(adj(1:nn)), n, method='cubic')
+                else
+                    seis_adj(:, i) = real(adj(1:n))
+                end if
+                deallocate (fa, ff)
+            end if
+
+            val_misfit(i) = real(misfit(i))
+
+        end do
+        !$omp end parallel do
+
+        call mpibarrier_group
+        call allreduce_array_group(val_misfit)
+        if (yn_save_adjsrc) then
+            call allreduce_array_group(seis_adj)
+        end if
+
+    end subroutine compute_adjsrc_dd_traveltime
+
+    !
+    !> Double-difference adaptive waveform misfit between the receivers of a shot gather, which
+    !> combines the matching filters of the adaptive waveform misfit,
+    !>    Warner and Guasch, 2016:
+    !>    Adaptive waveform inversion: Theory
+    !>    Geophysics, doi: 10.1190/geo2015-0387.1
+    !> with the receiver-pair differences of
+    !>    Yuan, Simons and Tromp, 2016:
+    !>    Double-difference adjoint seismic tomography
+    !>    Geophysical Journal International, doi: 10.1093/gji/ggw233
+    !>
+    !>   For each receiver i, the matching filter of the adaptive misfit (compute_adjsrc_adaptive) is
+    !>      X_i = U_i*conjg(D_i)/(|D_i|**2 + eps_i),   eps_i = deconv_eps*max(|D_i|**2),
+    !>   where U_i and D_i are the spectra of the tapered and zero-padded synthetic and observed
+    !>   traces (the Nyquist bin is removed). For a pair (i, j), the misfit correlates the filters,
+    !>      c_ij(t) = IFFT(X_i*conjg(X_j)),
+    !>   and applies the normalized lag penalty of the adaptive misfit to the odd part of c_ij,
+    !>      P_ij = 0.5*sum_t w(t)**2 o_ij(t)**2/sum_t c_ij(t)**2,   o_ij(t) = (c_ij(t) - c_ij(-t))/2,
+    !>   with w(t) from xcorr_penalty (zero beyond tlag_max). The misfit of a gather is the sum of
+    !>   P_ij over the pairs of valid receivers within dd_max_distance; each receiver of a pair gets
+    !>   half of P_ij in val_misfit. The adjoint source is the gradient of the misfit with respect
+    !>   to the synthetic traces, as for the adaptive misfit.
+    !>
+    !>   If the synthetic and observed traces of the two receivers differ only by a filter common
+    !>   to the gather, such as the source time function and the origin time, and by the gain and
+    !>   the polarity of each trace, then X_i*conjg(X_j) is real, c_ij is even, and P_ij and its
+    !>   gradient are zero. The misfit is therefore zero at the true model for any source time
+    !>   function, and it does not change with a common filter of flat amplitude spectrum (origin
+    !>   time, constant phase) or with the gain and polarity of each trace. The filters of
+    !>   band-limited data are never a delta; a penalty on the whole c_ij, as in the adaptive
+    !>   misfit, does not vanish at the true model, and its gradient there is a high-wavenumber
+    !>   artifact. The odd part removes it. The misfit uses the whole waveform within the time
+    !>   lags, compares observed with synthetic traces only at the same receiver, and needs no
+    !>   similarity between the traces of different receivers. For pure delays r_i of one wavelet,
+    !>   P_ij is zero for r_i = r_j and grows with |r_i - r_j|, as (r_i - r_j)**2 for small delays.
+    !
+    subroutine compute_adjsrc_dd_adaptive(seis_obs, seis_syn, d, weight, coord, seis_adj, val_misfit)
+
+        real, dimension(:, :), intent(in) :: seis_obs, seis_syn
+        real, intent(in) :: d
+        real, dimension(:), intent(in) :: weight
+        real, dimension(:, :), intent(in) :: coord
+        real, dimension(:, :), intent(out) :: seis_adj
+        real, dimension(:), intent(out) :: val_misfit
+
+        integer :: n, nr, nn, m, nk, tl, maxlag, np, i, j, k, p, q
+        double precision :: dd, dmax2, epsd, ec, pij
+        double precision, allocatable, dimension(:) :: win, pen, pw, c, co, gam, adj, misfit
+        real, allocatable, dimension(:) :: wp, trace
+        double complex, allocatable, dimension(:, :) :: xf, kc
+        double complex, allocatable, dimension(:) :: fd, fu, cf, gf, ga
+        logical, allocatable, dimension(:) :: valid
+        logical :: first
+        integer, allocatable, dimension(:, :) :: pairs
+        integer, allocatable, dimension(:) :: npt, ipt, plist
+
+        n = size(seis_obs, 1)
+        nr = size(seis_obs, 2)
+
+        seis_adj = 0.0
+        val_misfit = 0.0
+
+        if (adj_nt > 0) then
+            nn = adj_nt
+            dd = (n - 1.0d0)*d/(nn - 1.0d0)
+        else
+            nn = n
+            dd = d
+        end if
+
+        ! Zero padding, taper and lag penalty of the adaptive misfit
+        m = next_power_235(2*nn)
+        nk = (m - 1)/2
+        tl = nint(0.025*nn)
+        allocate (win(1:nn))
+        win = 1.0d0
+        win = taper(win, len=[tl, tl])
+
+        maxlag = min(ceiling(tlag_max/dd), nk)
+        call alloc_array(wp, [-maxlag, maxlag])
+        wp = xcorr_penalty(real(dd), maxlag)
+        allocate (pen(1:m))
+        pen = 0.0d0
+        pen(1:maxlag + 1) = dble(wp(0:maxlag))**2
+        pen(m - maxlag + 1:m) = dble(wp(-maxlag:-1))**2
+
+        ! Matching filters X_i of the valid traces, and the factors D_i/(|D_i|**2 + eps_i) of their adjoint
+        allocate (xf(0:nk, 1:nr), kc(0:nk, 1:nr), valid(1:nr))
+        xf = dcmplx(0.0d0, 0.0d0)
+        kc = dcmplx(0.0d0, 0.0d0)
+        valid = .false.
+
+        !$omp parallel do private(i, trace, fd, fu, pw, epsd) schedule(dynamic)
+        do i = 1, nr
+            if (weight(i) /= 0) then
+                if (nn /= n) then
+                    trace = interp_to(seis_obs(:, i), nn, method='cubic')
+                else
+                    trace = seis_obs(:, i)
+                end if
+                fd = fft(dble(trace)*win, m)
+                pw = abs(fd)**2
+                epsd = deconv_eps*maxval(pw)
+                if (epsd > 0) then
+                    if (nn /= n) then
+                        trace = interp_to(seis_syn(:, i), nn, method='cubic')
+                    else
+                        trace = seis_syn(:, i)
+                    end if
+                    fu = fft(dble(trace)*win, m)
+                    kc(:, i) = fd(1:nk + 1)/(pw(1:nk + 1) + epsd)
+                    xf(:, i) = fu(1:nk + 1)*conjg(kc(:, i))
+                    valid(i) = sum(abs(xf(:, i))**2) > 0
+                end if
+            end if
+        end do
+        !$omp end parallel do
+
+        ! Pairs of valid receivers within dd_max_distance
+        dmax2 = dble(dd_max_distance)**2
+        np = 0
+        do i = 1, nr - 1
+            if (.not. valid(i)) then
+                cycle
+            end if
+            do j = i + 1, nr
+                if (valid(j) .and. sum((dble(coord(:, i)) - dble(coord(:, j)))**2) <= dmax2) then
+                    np = np + 1
+                end if
+            end do
+        end do
+
+        if (np == 0) then
+            return
+        end if
+
+        allocate (pairs(1:2, 1:np))
+        np = 0
+        do i = 1, nr - 1
+            if (.not. valid(i)) then
+                cycle
+            end if
+            do j = i + 1, nr
+                if (valid(j) .and. sum((dble(coord(:, i)) - dble(coord(:, j)))**2) <= dmax2) then
+                    np = np + 1
+                    pairs(:, np) = [i, j]
+                end if
+            end do
+        end do
+
+        ! Pairs of each trace, in compressed rows: plist(ipt(i):ipt(i + 1) - 1)
+        allocate (npt(1:nr), ipt(1:nr + 1), plist(1:2*np))
+        npt = 0
+        do p = 1, np
+            npt(pairs(1, p)) = npt(pairs(1, p)) + 1
+            npt(pairs(2, p)) = npt(pairs(2, p)) + 1
+        end do
+        ipt(1) = 1
+        do i = 1, nr
+            ipt(i + 1) = ipt(i) + npt(i)
+        end do
+        npt = 0
+        do p = 1, np
+            do q = 1, 2
+                i = pairs(q, p)
+                plist(ipt(i) + npt(i)) = p
+                npt(i) = npt(i) + 1
+            end do
+        end do
+
+        ! Misfit and adjoint source of each trace; both traces of a pair evaluate the pair
+        allocate (misfit(1:nr))
+        misfit = 0.0d0
+
+        !$omp parallel do private(i, j, k, p, q, first, cf, c, co, ec, pij, gam, gf, ga, adj) schedule(dynamic)
+        do i = trace_in_group_rank(rankid_group, 1), trace_in_group_rank(rankid_group, 2)
+
+            if (npt(i) == 0) then
+                cycle
+            end if
+
+            allocate (cf(1:m))
+            if (yn_save_adjsrc) then
+                allocate (ga(0:nk))
+                ga = dcmplx(0.0d0, 0.0d0)
+            end if
+
+            do q = ipt(i), ipt(i + 1) - 1
+
+                p = plist(q)
+                first = pairs(1, p) == i
+                if (first) then
+                    j = pairs(2, p)
+                else
+                    j = pairs(1, p)
+                end if
+
+                ! Correlation of the filters of the pair, IFFT(X_first*conjg(X_second))
+                cf = dcmplx(0.0d0, 0.0d0)
+                if (first) then
+                    cf(1:nk + 1) = xf(:, i)*conjg(xf(:, j))
+                else
+                    cf(1:nk + 1) = xf(:, j)*conjg(xf(:, i))
+                end if
+                do k = 1, nk
+                    cf(m - k + 1) = conjg(cf(k + 1))
+                end do
+                c = ifft(cf, real=.true.)
+                ec = sum(c**2)
+                if (ec <= 0) then
+                    cycle
+                end if
+                ! Odd part of c_ij on the circular lag axis, (c(t) - c(-t))/2
+                co = 0.5d0*(c - [c(1), c(m:2:-1)])
+                pij = 0.5d0*sum(pen*co**2)/ec
+                misfit(i) = misfit(i) + 0.5d0*pij
+
+                if (yn_save_adjsrc) then
+                    ! Gradient of P_ij with respect to c_ij, then to the filter of trace i, in the frequency domain
+                    gam = (pen*co - 2.0d0*pij*c)/ec
+                    gf = fft(gam)
+                    if (first) then
+                        ga = ga + gf(1:nk + 1)*xf(:, j)
+                    else
+                        ga = ga + xf(:, j)*conjg(gf(1:nk + 1))
+                    end if
+                end if
+
+            end do
+
+            if (yn_save_adjsrc) then
+                cf = dcmplx(0.0d0, 0.0d0)
+                cf(1:nk + 1) = ga*kc(:, i)
+                do k = 1, nk
+                    cf(m - k + 1) = conjg(cf(k + 1))
+                end do
+                adj = ifft(cf, real=.true.)
+                adj(1:nn) = adj(1:nn)*win
+                if (nn /= n) then
+                    seis_adj(:, i) = interp_to(real(adj(1:nn)), n, method='cubic')
+                else
+                    seis_adj(:, i) = real(adj(1:n))
+                end if
+                deallocate (ga)
+            end if
+            deallocate (cf)
+
+            val_misfit(i) = real(misfit(i))
+
+        end do
+        !$omp end parallel do
+
+        call mpibarrier_group
+        call allreduce_array_group(val_misfit)
+        if (yn_save_adjsrc) then
+            call allreduce_array_group(seis_adj)
+        end if
+
+    end subroutine compute_adjsrc_dd_adaptive
+
+    !
     !> Compute adjoint source
     !
     subroutine compute_adjoint_source(srcindex, misfit_sum, dir_syn, dir_obs, dir_adj)
@@ -998,7 +1626,7 @@ contains
         real :: dd, amp_obs, amp_syn, m_obs, m_syn
         real, allocatable, dimension(:) :: norm_obs, norm_syn
         real, allocatable, dimension(:, :, :) :: data_obs, data_syn, data_adj
-        real, allocatable, dimension(:, :) :: dsyn2, dobs2
+        real, allocatable, dimension(:, :) :: dsyn2, dobs2, coord
         real, allocatable, dimension(:, :, :) :: tau
 
         misfit_sum = 0.0
@@ -1235,6 +1863,27 @@ contains
 
                 call compute_adjsrc_dtw(data_obs, data_syn, dt_base, sum(weight, dim=2), data_adj, err_trc, tau(:, :, 1))
                 misfit_sum = misfit_sum + sum(err_trc)
+
+            case ('dd-traveltime', 'dd-adaptive')
+                ! For the double-difference misfits, the misfit is computed shot gather by shot gather,
+                ! component by component, between pairs of receivers
+
+                coord = zeros(3, nr)
+                do i = 1, nr
+                    coord(:, i) = [gmtr(set_gmtrid(srcindex))%recr(i)%x, &
+                        gmtr(set_gmtrid(srcindex))%recr(i)%y, gmtr(set_gmtrid(srcindex))%recr(i)%z]
+                end do
+
+                do ic = 1, nc
+                    if (misfit_type == 'dd-traveltime') then
+                        call compute_adjsrc_dd_traveltime(data_obs(:, :, ic), data_syn(:, :, ic), dt_base, &
+                            weight(:, ic), coord, data_adj(:, :, ic), err_trc)
+                    else
+                        call compute_adjsrc_dd_adaptive(data_obs(:, :, ic), data_syn(:, :, ic), dt_base, &
+                            weight(:, ic), coord, data_adj(:, :, ic), err_trc)
+                    end if
+                    misfit_sum = misfit_sum + sum(err_trc)
+                end do
 
         end select
 

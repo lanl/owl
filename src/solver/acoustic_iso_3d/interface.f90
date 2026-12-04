@@ -1,5 +1,5 @@
 !
-! © 2025. Triad National Security, LLC. All rights reserved.
+! © 2025-2026. Triad National Security, LLC. All rights reserved.
 !
 ! This program was produced under U.S. Government contract 89233218CNA000001
 ! for Los Alamos National Laboratory (LANL), which is operated by
@@ -50,6 +50,13 @@ module acoustic_iso_3d
         logical :: energy_precond = .false.
         logical :: reconstruct = .false.
         type(su) :: seis_p, seis_pr
+
+        ! Data components of data_name: the pressure p and/or the particle velocities vx, vy and vz
+        logical :: compp = .true.
+        logical :: compx = .false.
+        logical :: compy = .false.
+        logical :: compz = .false.
+        type(su) :: seis_vx, seis_vy, seis_vz, seis_vxr, seis_vyr, seis_vzr
 
     contains
 

@@ -92,6 +92,11 @@ module acoustic_iso_3d_vars
 
     logical :: yn_energy_precond = .true.
 
+    logical :: yn_compp = .true.
+    logical :: yn_compx = .false.
+    logical :: yn_compy = .false.
+    logical :: yn_compz = .false.
+
     character(len=1024) :: dir_synthetic, dir_snapshot, dir_working, dir_adjoint
 
     integer :: nx1, nx2, ny1, ny2, nz1, nz2
@@ -238,6 +243,11 @@ contains
         cc_step_interval = this%cc_step_interval
         verbose = this%verbose
         yn_reconstruct = this%reconstruct
+
+        yn_compp = this%compp
+        yn_compx = this%compx
+        yn_compy = this%compy
+        yn_compz = this%compz
 
         dir_synthetic = this%dir_synthetic
         dir_adjoint = this%dir_adjoint

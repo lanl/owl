@@ -132,6 +132,10 @@ contains
 
                     solver_acoustic_iso%vp = get_model('vp')
                     solver_acoustic_iso%rho = get_model('rho', 1.0)
+                    solver_acoustic_iso%compp = yn_compp
+                    solver_acoustic_iso%compx = yn_compx
+                    solver_acoustic_iso%compy = yn_compy
+                    solver_acoustic_iso%compz = yn_compz
 
                     call solver_acoustic_iso%forward
 

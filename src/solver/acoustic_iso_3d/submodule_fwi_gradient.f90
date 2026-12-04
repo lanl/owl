@@ -38,11 +38,12 @@ contains
         class(wave_solver_acoustic_iso_3d), intent(inout) :: this
 
         integer :: l, i, j, k, ir, t
-        integer, dimension(6) :: block
+        integer, dimension(6) :: block, block_pml
         real :: amp
         type(grid3) :: grd
         logical :: wnan
         real :: wmin, wmax
+        real, allocatable, dimension(:) :: scale_v
 
         yn_energy_precond = this%energy_precond
 
@@ -51,10 +52,57 @@ contains
         call alloc_forward_wavefield
         call alloc_adjoint_wavefield
 
-        call this%seis_pr%load(tidy(dir_adjoint)//'/shot_'//tidy(num2str(sgmtr%id))//'_seismogram_p.su')
-        call this%seis_pr%zero_foreign_rank_traces_group
-        call this%seis_pr%resamp(nnt=nt, ddt=dt)
-        call this%seis_pr%collect_group
+        ! Adjoint sources; those of the particle velocities are resampled onto the time levels of the
+        ! particle velocities, half a time step after those of the pressure (see compute_forward)
+        if (yn_compp) then
+            call this%seis_pr%load(tidy(dir_adjoint)//'/shot_'//tidy(num2str(sgmtr%id))//'_seismogram_p.su')
+            call this%seis_pr%zero_foreign_rank_traces_group
+            call this%seis_pr%resamp(nnt=nt, ddt=dt)
+            call this%seis_pr%collect_group
+        end if
+        if (yn_compx) then
+            call this%seis_vxr%load(tidy(dir_adjoint)//'/shot_'//tidy(num2str(sgmtr%id))//'_seismogram_x.su')
+            call this%seis_vxr%zero_foreign_rank_traces_group
+            call this%seis_vxr%resamp(nnt=nt, ddt=dt, oot=0.5*dt)
+            call this%seis_vxr%collect_group
+        end if
+        if (yn_compy) then
+            call this%seis_vyr%load(tidy(dir_adjoint)//'/shot_'//tidy(num2str(sgmtr%id))//'_seismogram_y.su')
+            call this%seis_vyr%zero_foreign_rank_traces_group
+            call this%seis_vyr%resamp(nnt=nt, ddt=dt, oot=0.5*dt)
+            call this%seis_vyr%collect_group
+        end if
+        if (yn_compz) then
+            call this%seis_vzr%load(tidy(dir_adjoint)//'/shot_'//tidy(num2str(sgmtr%id))//'_seismogram_z.su')
+            call this%seis_vzr%zero_foreign_rank_traces_group
+            call this%seis_vzr%resamp(nnt=nt, ddt=dt, oot=0.5*dt)
+            call this%seis_vzr%collect_group
+        end if
+
+        ! Scale of the particle-velocity adjoint sources at each receiver, taken by the block that
+        ! holds the receiver node. The exact adjoint of the receiver sampling injects the pressure
+        ! residual times the bulk modulus K and the velocity residuals divided by the density rho.
+        ! The pressure residual is injected as it is, which scales the adjoint wavefield by 1/K, so
+        ! with pressure data the velocity residuals are divided by rho*K to keep the relative weights
+        ! of the components
+        scale_v = zeros(sgmtr%nr)
+        do ir = 1, sgmtr%nr
+            if (sgmtr%recr(ir)%weight /= 0) then
+                associate (r => sgmtr%recr(ir))
+                if (is_in_block(r%gx, r%gy, r%gz)) then
+                    scale_v(ir) = 1.0/rho(r%gx, r%gy, r%gz)
+                    if (yn_compp) then
+                        scale_v(ir) = scale_v(ir)/bk(r%gx, r%gy, r%gz)
+                    end if
+                end if
+                end associate
+            end if
+        end do
+        call allreduce_array_group(scale_v)
+
+        ! The velocity adjoint sources are added over all the points a block updates, PML included,
+        ! the transpose of the sampling in compute_forward
+        block_pml = [nx1, nx2, ny1, ny2, nz1, nz2]
 
         call alloc_array(prev_p, [nx1, nx2, ny1, ny2, nz1, nz2], pad=fdhalf)
         call alloc_array(prev_vx, [nx1, nx2, ny1, ny2, nz1, nz2], pad=fdhalf)
@@ -181,16 +229,35 @@ contains
                 end if
             end if
 
-            ! Add the adjoint sources: the data residuals as pressure sources at the receivers,
-            ! with their mirror images under a free surface (p is odd about the surface), the
-            ! transpose of the receiver sampling; each block adds only to the points it owns
+            ! Add the adjoint sources: the data residuals as pressure sources (p) and forces (vx, vy,
+            ! vz) at the receivers, with their mirror images under a free surface (p, vx and vy are
+            ! odd about the surface, vz is even), the transpose of the receiver sampling; each block
+            ! adds only to the points it owns
             block = [nx1_interior, nx2_interior, ny1_interior, ny2_interior, nz1_interior, nz2_interior]
             do ir = 1, sgmtr%nr
                 if (sgmtr%recr(ir)%weight /= 0) then
-                    amp = this%seis_pr%trace(ir)%data(t)*sgmtr%recr(ir)%weight
-                    call add_source_value_3d(pr, sgmtr%recr(ir)%gx, sgmtr%recr(ir)%gy, sgmtr%recr(ir)%gz, &
-                        sgmtr%recr(ir)%interp_ix, sgmtr%recr(ir)%interp_iy, sgmtr%recr(ir)%interp_iz, &
-                        amp, -amp, .false., yn_free_surface, block)
+                    associate (r => sgmtr%recr(ir))
+                    if (yn_compp) then
+                        amp = this%seis_pr%trace(ir)%data(t)*r%weight
+                        call add_source_value_3d(pr, r%gx, r%gy, r%gz, r%interp_ix, r%interp_iy, r%interp_iz, &
+                            amp, -amp, .false., yn_free_surface, block)
+                    end if
+                    if (yn_compx) then
+                        amp = this%seis_vxr%trace(ir)%data(t)*r%weight*scale_v(ir)
+                        call add_source_value_3d(vxr, r%hx, r%gy, r%gz, r%interp_hx, r%interp_iy, r%interp_iz, &
+                            amp, -amp, .false., yn_free_surface, block_pml)
+                    end if
+                    if (yn_compy) then
+                        amp = this%seis_vyr%trace(ir)%data(t)*r%weight*scale_v(ir)
+                        call add_source_value_3d(vyr, r%gx, r%hy, r%gz, r%interp_ix, r%interp_hy, r%interp_iz, &
+                            amp, -amp, .false., yn_free_surface, block_pml)
+                    end if
+                    if (yn_compz) then
+                        amp = this%seis_vzr%trace(ir)%data(t)*r%weight*scale_v(ir)
+                        call add_source_value_3d(vzr, r%gx, r%gy, r%hz, r%interp_ix, r%interp_iy, r%interp_hz, &
+                            amp, amp, .true., yn_free_surface, block_pml)
+                    end if
+                    end associate
                 end if
             end do
 

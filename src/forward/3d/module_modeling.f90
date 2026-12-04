@@ -1,5 +1,5 @@
 !
-! © 2025. Triad National Security, LLC. All rights reserved.
+! © 2025-2026. Triad National Security, LLC. All rights reserved.
 !
 ! This program was produced under U.S. Government contract 89233218CNA000001
 ! for Los Alamos National Laboratory (LANL), which is operated by
@@ -92,6 +92,10 @@ contains
                     solver_acoustic_iso%gmtr = gmtr(ishot)
                     solver_acoustic_iso%vp = get_model('vp')
                     solver_acoustic_iso%rho = get_model('rho', 1.0)
+                    solver_acoustic_iso%compp = yn_compp
+                    solver_acoustic_iso%compx = yn_compx
+                    solver_acoustic_iso%compy = yn_compy
+                    solver_acoustic_iso%compz = yn_compz
 
                     call solver_acoustic_iso%forward
 
