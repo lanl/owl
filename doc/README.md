@@ -239,6 +239,24 @@ For 2-D runs, current `OWL` does not use `rankx`, `ranky`, and `rankz` for domai
 | `data_tmax` | float | Maximum output data time | `tmax` | no |
 | `cc_step_interval` | integer | Wavefield cross-correlation interval for adjoint-state calculations | `1` | no |
 
+`OWL` computes the largest stable `dt` as the minimum over all grid points of
+
+$$
+\Delta t_{\mathrm{stable}} = \frac{1}{C v \sqrt{\left(\dfrac{1}{\Delta x} + w \dfrac{|s_x|}{\Delta z}\right)^2 + \left(\dfrac{1}{\Delta y} + w \dfrac{|s_y|}{\Delta z}\right)^2 + \dfrac{1}{\Delta z^2}}}
+$$
+
+where $v$ is the maximum phase velocity and $\Delta z$ is the vertical grid spacing at the grid point, $s_x$ and $s_y$ are the slopes of the surface, $w$ decreases linearly with depth from 1 at the surface to 0 at the bottom of the model, and $C$ is the sum of the absolute finite-difference coefficients (1.45 for the default 16th order). Without topography, $s_x = s_y = 0$. In 2-D, the term with $\Delta y$ is absent. `OWL` prints this value as `Stable dt`. If `dt` exceeds it or is zero, `OWL` prints a warning and sets `dt` to at most 95% of it.
+
+For elastic media with a topographic free surface (`which_medium = elastic-tti` and `file_topo`), the following factors reduce the stable `dt`:
+
+| Factor | Effect on the stable `dt` |
+|--------|---------------------------|
+| Slope of the surface | The mesh follows the surface, so a horizontal derivative also contains a vertical derivative scaled by the slope; ascending and descending slopes reduce the stable `dt` equally |
+| `free_surface_dz_refine` | The vertical grid spacing at the surface is `dz/free_surface_dz_refine` below the highest elevation |
+| Relief | `OWL` fits the highest elevation into the `nz` grid points and compresses the mesh below lower elevations, so the vertical grid spacing is smaller there |
+
+A smoother topography or a smaller `free_surface_dz_refine` allows a larger `dt`.
+
 ### Dimension
 
 `OWL` currently supports (1) regularly sampled grids or (2) curvilinear grids for elastic-wave modeling, FWI, or MT inversion. For convenience, `OWL` supports resampling of the input models from `(nx, ny, nz)` to `(nnx, nny, nnz)`; correspondingly, the grid size can be resampled from `(dx, dy, dz)` to `(ddx, ddy, ddz)`. This is done internally using linear interpolation. For modeling, the outputs (e.g., wavefield snapshots) will have a size of `(nnx, nny, nnz)`; for FWI, the outputs (e.g., updated medium parameter models) will have a size of `(nnx, nny, nnz)`. 

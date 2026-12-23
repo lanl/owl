@@ -1042,9 +1042,10 @@ contains
                                     rho(i, j, k), 18, 18, maxv, minv)
                         end select
 
-                        dz0 = sqrt((1.0/dx + max(0.0, eta_max - eta_zz_i(k))/eta_max*slopex_ixiy(i, j)*1.0/eta_dz_i(k))**2 &
-                            + (1.0/dy + (eta_max - eta_zz_i(k))/eta_max*slopey_ixiy(i, j)*1.0/eta_dz_i(k))**2 &
-                            + (1.0/eta_dz_i(k))**2)
+                        ! The slope reduces the stable dt whether the surface ascends or descends; dz_i is the physical spacing
+                        dz0 = sqrt((1.0/dx + max(0.0, eta_max - eta_zz_i(k))/eta_max*abs(slopex_ixiy(i, j))/dz_i(i, j, k))**2 &
+                            + (1.0/dy + (eta_max - eta_zz_i(k))/eta_max*abs(slopey_ixiy(i, j))/dz_i(i, j, k))**2 &
+                            + (1.0/dz_i(i, j, k))**2)
 
                         mstability(i, j, k) = 1.0/(temp*maxv*dz0)
                         ! Empirical relation to ensure sufficient accuracy for surface waves
