@@ -23,7 +23,7 @@ module elastic_vhtiort_2d_vars
     use mod_su
     use mod_source_receiver, only: source_receiver_geometry
     use mod_utility, only: check_dt_f0
-    use mod_source_receiver, only: nkw, add_source_value_2d, source_value_2d
+    use mod_source_receiver, only: nkw, add_source_value_2d
     use mod_anisotropy, only: thomsen_to_cij, alkhalifah_tsvankin_to_cij
     use mod_free_surface
 
@@ -136,7 +136,6 @@ module elastic_vhtiort_2d_vars
 
     logical :: yn_update_medium = .true.
     logical :: yn_update_source = .false.
-    real, allocatable, dimension(:, :) :: dstf_dt
 
 contains
 
@@ -248,7 +247,6 @@ contains
         integer :: i, j, l, refine_nz
         real :: rr, dz_max, rayleigh_wavelength
         real, allocatable, dimension(:, :) :: mdispersion, mstability
-        integer :: nbeg, nend
 
         ! Set model
         nx = this%nx
@@ -584,19 +582,11 @@ contains
         nc_mt = this%nc_mt
         if (norm2(this%mt) > 0) then
 
-            dstf_dt = zeros(nt, sgmtr%ns)
-
             do i = 1, sgmtr%ns
                 sgmtr%srcr(i)%mechanism = 'mt'
                 sgmtr%srcr(i)%moment_tensor(1, 1) = this%mt(1)
                 sgmtr%srcr(i)%moment_tensor(3, 3) = this%mt(3)
                 sgmtr%srcr(i)%moment_tensor(1, 3) = this%mt(5)
-
-                nbeg = nint(sgmtr%srcr(i)%t0/dt) + 1
-                nend = nbeg + sgmtr%srcr(i)%nt - 1
-                dstf_dt(nbeg:nend, i) = sgmtr%srcr(i)%stf
-                dstf_dt(:, i) = deriv(dstf_dt(:, i))
-
             end do
 
         end if

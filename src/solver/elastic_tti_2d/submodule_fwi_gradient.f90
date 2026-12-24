@@ -834,62 +834,109 @@ contains
     end subroutine
 
     !
-    !> Compute source parameter gradients: the transpose of the moment-tensor injection of add_source.
-    !> add_source adds m = (mxx, mzz, mxz), scaled, at the source points (sums v1 below) of both stress
-    !> sets and, with a free surface, its image 2*surface_moment(m) - m = b m at the mirror points
-    !> (sums v2), so the gradient with respect to m is v1 + b^T v2.
+    !> Compute source parameter gradients: the strain of the adjoint wavefield at the source, interpolated with
+    !> the weights of the source, times the source time function. This is the transpose of the moment-tensor
+    !> injection of add_source. In add_source, the mirror image of a moment tensor m is 2*surface_moment(m) - m
+    !> = b m; therefore, the strain e below the free surface gives the strain b^T e in the rows above it.
     !
     subroutine compute_gradient_source(t)
 
         integer, intent(in) :: t
 
-        integer :: i, d
-        real :: col
-        real, dimension(3) :: v1, v2, g, e
+        integer :: k, l, i, j, d, irx, irz
+        logical :: yn_image, mirror
+        real, dimension(3) :: e, g
         real, dimension(3, 3) :: b
-        real, dimension(2) :: vxx, vzz, vxz
 
-        do i = 1, sgmtr%ns
+        ! The energy-preserving free surface needs no mirror images
+        yn_image = yn_free_surface .and. .not. yn_energy_preserving
 
-            associate (s => sgmtr%srcr(i))
+        do k = 1, sgmtr%ns
 
-            ! Images of the unit moment tensors (columns of b)
-            b = 0
-            if (yn_free_surface) then
-                do d = 1, 3
-                    e = 0
-                    e(d) = 1.0
-                    b(:, d) = 2.0*surface_moment(s%gx, e) - e
+            associate (s => sgmtr%srcr(k))
+
+            ! Time step t records the data before it adds the source; therefore, the adjoint wavefield of
+            ! step t belongs to the source sample of step t - 1
+            l = t - 1 - nint(s%t0/dt)
+
+            if (l >= 1 .and. l <= s%nt) then
+
+                ! Images of the unit moment tensors (columns of b)
+                b = 0
+                if (yn_image) then
+                    do d = 1, 3
+                        e = 0
+                        e(d) = 1.0
+                        b(:, d) = 2.0*surface_moment(s%gx, e) - e
+                    end do
+                end if
+
+                ! Order of the components: xx, zz, xz
+                g = 0
+                do irz = -nkw, nkw
+                    do irx = -nkw, nkw
+
+                        i = s%gx + irx
+                        j = s%gz + irz
+                        mirror = yn_image .and. j < 1
+                        if (mirror) then
+                            j = 2 - j
+                        end if
+                        e = adjoint_strain(i, j, .false., [stressxxr_ixiz(i, j), stresszzr_ixiz(i, j), stressxzr_ixiz(i, j)])
+                        if (mirror) then
+                            e = matmul(e, b)
+                        else if (yn_image .and. j == 1) then
+                            ! On the surface, the source and its mirror image coincide
+                            e = 0.5*(e + matmul(e, b))
+                        end if
+                        g = g + s%interp_ix(irx)*s%interp_iz(irz)*e
+
+                        i = s%hx + irx
+                        j = s%hz + irz
+                        mirror = yn_image .and. j < 2
+                        if (mirror) then
+                            j = 3 - j
+                        end if
+                        e = adjoint_strain(i, j, .true., [stressxxr_hxhz(i, j), stresszzr_hxhz(i, j), stressxzr_hxhz(i, j)])
+                        if (mirror) then
+                            e = matmul(e, b)
+                        end if
+                        g = g + s%interp_hx(irx)*s%interp_hz(irz)*e
+
+                    end do
                 end do
-            end if
 
-            vxx = source_value_2d(stressxxr_ixiz, s%gx, s%gz, s%interp_ix, s%interp_iz, .false., yn_free_surface, &
-                eta_dz_scaling_i) + source_value_2d(stressxxr_hxhz, s%hx, s%hz, s%interp_hx, s%interp_hz, .true., &
-                yn_free_surface, eta_dz_scaling_h)
-            vzz = source_value_2d(stresszzr_ixiz, s%gx, s%gz, s%interp_ix, s%interp_iz, .false., yn_free_surface, &
-                eta_dz_scaling_i) + source_value_2d(stresszzr_hxhz, s%hx, s%hz, s%interp_hx, s%interp_hz, .true., &
-                yn_free_surface, eta_dz_scaling_h)
-            vxz = source_value_2d(stressxzr_ixiz, s%gx, s%gz, s%interp_ix, s%interp_iz, .false., yn_free_surface, &
-                eta_dz_scaling_i) + source_value_2d(stressxzr_hxhz, s%hx, s%hz, s%interp_hx, s%interp_hz, .true., &
-                yn_free_surface, eta_dz_scaling_h)
-            v1 = [vxx(1), vzz(1), vxz(1)]
-            v2 = [vxx(2), vzz(2), vxz(2)]
-            ! Per-source factor of the moment density in add_source; the nominal cell size, common
-            ! to all sources, is left out
-            col = 1.0
-            if (yn_free_surface) then
-                col = (topo_max + depth_max)/(topo_i(s%gx) + depth_max)
-            end if
-            g = col*(v1 + matmul(transpose(b), v2))
+                grad_mt([1, 3, 5]) = grad_mt([1, 3, 5]) + g*s%stf(l)*s%amp
 
-            grad_mt(1) = grad_mt(1) - g(1)*dstf_dt(t, i)
-            grad_mt(3) = grad_mt(3) - g(2)*dstf_dt(t, i)
-            grad_mt(5) = grad_mt(5) - g(3)*dstf_dt(t, i)
+            end if
 
             end associate
 
         end do
 
     end subroutine
+
+    !
+    !> Strain (xx, zz, 2*xz) of the adjoint stress r (xx, zz, xz) at the integer (half = .false.) or the
+    !> half-integer (half = .true.) grid point (i, j)
+    !
+    function adjoint_strain(i, j, half, r) result(e)
+
+        integer, intent(in) :: i, j
+        logical, intent(in) :: half
+        real, dimension(3), intent(in) :: r
+        real, dimension(3) :: e
+
+        real, dimension(3, 3) :: c
+
+        c = stress_stiffness(i, j, half)
+        if (c(3, 3) > 0) then
+            e = solve(c, r)
+        else
+            ! The strain of a fluid does not follow from its stress
+            e = 0
+        end if
+
+    end function
 
 end submodule

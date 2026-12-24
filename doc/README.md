@@ -474,7 +474,7 @@ The free-surface methods are:
 
 The `OWL` paper ([Gao et al., 2026](https://doi.org/10.1093/gji/ggag450)) describes `refined-mesh`, but not `energy-preserving`. `refined-mesh` is the default and reproduces the results of the paper. With the same grid spacing and `dt`, `energy-preserving` simulates surface waves more accurately.
 
-Both methods support modeling and FWI; MT inversion supports only `refined-mesh`. In a synthetic inversion test, use the same method to model the data and to invert them.
+Both methods support modeling, FWI, and MT inversion. In a synthetic inversion test, use the same method to model the data and to invert them.
 
 #### > Energy-Preserving Free Surface
 

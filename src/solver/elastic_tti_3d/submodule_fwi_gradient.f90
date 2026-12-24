@@ -1979,112 +1979,156 @@ contains
     end subroutine
 
     !
-    !> Compute source parameter gradients: the transpose of the moment-tensor injection of add_source.
-    !> add_source adds m = (mxx, myy, mzz, myz, mxz, mxy), scaled, at the source points (sums v(1, :)
-    !> below) of the four stress sets and, with a free surface, its image 2*surface_moment(m) - m = b m
-    !> at the mirror points (sums v(2, :)), so the gradient with respect to m is v(1, :) + b^T v(2, :).
-    !> The sums of this rank are reduced over the ranks after the time loop; grad_mt is ordered
-    !> (xx, yy, zz, xy, xz, yz).
+    !> Compute source parameter gradients: the strain of the adjoint wavefield at the source, interpolated with
+    !> the weights of the source, times the source time function. This is the transpose of the moment-tensor
+    !> injection of add_source. In add_source, the mirror image of a moment tensor m is 2*surface_moment(m) - m
+    !> = b m; therefore, the strain e below the free surface gives the strain b^T e in the rows above it. The
+    !> sums of this rank are reduced over the ranks after the time loop.
     !
     subroutine compute_gradient_source(t)
 
         integer, intent(in) :: t
 
-        integer :: i, d
-        integer, dimension(6) :: block
-        real :: col
+        integer :: n, l, i, j, k, d, irx, iry, irz
+        logical :: yn_image, mirror
         real, dimension(6) :: e, g
         real, dimension(6, 6) :: b
-        real, dimension(2, 6) :: v
 
-        block = [nx1_interior, nx2_interior, ny1_interior, ny2_interior, nz1_interior, nz2_interior]
+        ! The energy-preserving free surface needs no mirror images
+        yn_image = yn_free_surface .and. .not. yn_energy_preserving
 
-        do i = 1, sgmtr%ns
+        do n = 1, sgmtr%ns
 
-            associate (s => sgmtr%srcr(i))
+            associate (s => sgmtr%srcr(n))
 
-            ! Images of the unit moment tensors (columns of b), computed on the rank owning the
-            ! surface point above the source
-            b = 0
-            if (yn_free_surface) then
-                if (is_in_block(s%gx, s%gy, 1)) then
-                    do d = 1, 6
-                        e = 0
-                        e(d) = 1.0
-                        b(:, d) = 2.0*surface_moment(s%gx, s%gy, e) - e
-                    end do
+            ! Time step t records the data before it adds the source; therefore, the adjoint wavefield of
+            ! step t belongs to the source sample of step t - 1
+            l = t - 1 - nint(s%t0/dt)
+
+            if (l >= 1 .and. l <= s%nt) then
+
+                ! Images of the unit moment tensors (columns of b), computed on the rank owning the
+                ! surface point above the source
+                b = 0
+                if (yn_image) then
+                    if (is_in_block(s%gx, s%gy, 1)) then
+                        do d = 1, 6
+                            e = 0
+                            e(d) = 1.0
+                            b(:, d) = 2.0*surface_moment(s%gx, s%gy, e) - e
+                        end do
+                    end if
+                    call allreduce_array_group(b)
                 end if
-                call allreduce_array_group(b)
+
+                ! Order of the components: xx, yy, zz, yz, xz, xy
+                g = 0
+                do irz = -nkw, nkw
+                    do iry = -nkw, nkw
+                        do irx = -nkw, nkw
+
+                            k = s%gz + irz
+                            mirror = yn_image .and. k < 1
+                            if (mirror) then
+                                k = 2 - k
+                            end if
+
+                            i = s%gx + irx
+                            j = s%gy + iry
+                            if (is_in_block(i, j, k)) then
+                                e = adjoint_strain(i, j, k, 'ixiyiz', &
+                                    [stressxxr_ixiyiz(i, j, k), stressyyr_ixiyiz(i, j, k), stresszzr_ixiyiz(i, j, k), &
+                                    stressyzr_ixiyiz(i, j, k), stressxzr_ixiyiz(i, j, k), stressxyr_ixiyiz(i, j, k)])
+                                if (mirror) then
+                                    e = matmul(e, b)
+                                else if (yn_image .and. k == 1) then
+                                    ! On the surface, the source and its mirror image coincide
+                                    e = 0.5*(e + matmul(e, b))
+                                end if
+                                g = g + s%interp_ix(irx)*s%interp_iy(iry)*s%interp_iz(irz)*e
+                            end if
+
+                            i = s%hx + irx
+                            j = s%hy + iry
+                            if (is_in_block(i, j, k)) then
+                                e = adjoint_strain(i, j, k, 'hxhyiz', &
+                                    [stressxxr_hxhyiz(i, j, k), stressyyr_hxhyiz(i, j, k), stresszzr_hxhyiz(i, j, k), &
+                                    stressyzr_hxhyiz(i, j, k), stressxzr_hxhyiz(i, j, k), stressxyr_hxhyiz(i, j, k)])
+                                if (mirror) then
+                                    e = matmul(e, b)
+                                else if (yn_image .and. k == 1) then
+                                    ! On the surface, the source and its mirror image coincide
+                                    e = 0.5*(e + matmul(e, b))
+                                end if
+                                g = g + s%interp_hx(irx)*s%interp_hy(iry)*s%interp_iz(irz)*e
+                            end if
+
+                            k = s%hz + irz
+                            mirror = yn_image .and. k < 2
+                            if (mirror) then
+                                k = 3 - k
+                            end if
+
+                            i = s%hx + irx
+                            j = s%gy + iry
+                            if (is_in_block(i, j, k)) then
+                                e = adjoint_strain(i, j, k, 'hxiyhz', &
+                                    [stressxxr_hxiyhz(i, j, k), stressyyr_hxiyhz(i, j, k), stresszzr_hxiyhz(i, j, k), &
+                                    stressyzr_hxiyhz(i, j, k), stressxzr_hxiyhz(i, j, k), stressxyr_hxiyhz(i, j, k)])
+                                if (mirror) then
+                                    e = matmul(e, b)
+                                end if
+                                g = g + s%interp_hx(irx)*s%interp_iy(iry)*s%interp_hz(irz)*e
+                            end if
+
+                            i = s%gx + irx
+                            j = s%hy + iry
+                            if (is_in_block(i, j, k)) then
+                                e = adjoint_strain(i, j, k, 'ixhyhz', &
+                                    [stressxxr_ixhyhz(i, j, k), stressyyr_ixhyhz(i, j, k), stresszzr_ixhyhz(i, j, k), &
+                                    stressyzr_ixhyhz(i, j, k), stressxzr_ixhyhz(i, j, k), stressxyr_ixhyhz(i, j, k)])
+                                if (mirror) then
+                                    e = matmul(e, b)
+                                end if
+                                g = g + s%interp_ix(irx)*s%interp_hy(iry)*s%interp_hz(irz)*e
+                            end if
+
+                        end do
+                    end do
+                end do
+
+                ! Order of the source parameters: xx, yy, zz, xy, xz, yz
+                grad_mt(1:6) = grad_mt(1:6) + g([1, 2, 3, 6, 5, 4])*s%stf(l)*s%amp
+
             end if
-
-            v(:, 1) = source_value_3d(stressxxr_ixiyiz, s%gx, s%gy, s%gz, s%interp_ix, s%interp_iy, s%interp_iz, &
-                    .false., yn_free_surface, block, eta_dz_scaling_i) &
-                + source_value_3d(stressxxr_hxhyiz, s%hx, s%hy, s%gz, s%interp_hx, s%interp_hy, s%interp_iz, &
-                    .false., yn_free_surface, block, eta_dz_scaling_i) &
-                + source_value_3d(stressxxr_hxiyhz, s%hx, s%gy, s%hz, s%interp_hx, s%interp_iy, s%interp_hz, &
-                    .true., yn_free_surface, block, eta_dz_scaling_h) &
-                + source_value_3d(stressxxr_ixhyhz, s%gx, s%hy, s%hz, s%interp_ix, s%interp_hy, s%interp_hz, &
-                    .true., yn_free_surface, block, eta_dz_scaling_h)
-            v(:, 2) = source_value_3d(stressyyr_ixiyiz, s%gx, s%gy, s%gz, s%interp_ix, s%interp_iy, s%interp_iz, &
-                    .false., yn_free_surface, block, eta_dz_scaling_i) &
-                + source_value_3d(stressyyr_hxhyiz, s%hx, s%hy, s%gz, s%interp_hx, s%interp_hy, s%interp_iz, &
-                    .false., yn_free_surface, block, eta_dz_scaling_i) &
-                + source_value_3d(stressyyr_hxiyhz, s%hx, s%gy, s%hz, s%interp_hx, s%interp_iy, s%interp_hz, &
-                    .true., yn_free_surface, block, eta_dz_scaling_h) &
-                + source_value_3d(stressyyr_ixhyhz, s%gx, s%hy, s%hz, s%interp_ix, s%interp_hy, s%interp_hz, &
-                    .true., yn_free_surface, block, eta_dz_scaling_h)
-            v(:, 3) = source_value_3d(stresszzr_ixiyiz, s%gx, s%gy, s%gz, s%interp_ix, s%interp_iy, s%interp_iz, &
-                    .false., yn_free_surface, block, eta_dz_scaling_i) &
-                + source_value_3d(stresszzr_hxhyiz, s%hx, s%hy, s%gz, s%interp_hx, s%interp_hy, s%interp_iz, &
-                    .false., yn_free_surface, block, eta_dz_scaling_i) &
-                + source_value_3d(stresszzr_hxiyhz, s%hx, s%gy, s%hz, s%interp_hx, s%interp_iy, s%interp_hz, &
-                    .true., yn_free_surface, block, eta_dz_scaling_h) &
-                + source_value_3d(stresszzr_ixhyhz, s%gx, s%hy, s%hz, s%interp_ix, s%interp_hy, s%interp_hz, &
-                    .true., yn_free_surface, block, eta_dz_scaling_h)
-            v(:, 4) = source_value_3d(stressyzr_ixiyiz, s%gx, s%gy, s%gz, s%interp_ix, s%interp_iy, s%interp_iz, &
-                    .false., yn_free_surface, block, eta_dz_scaling_i) &
-                + source_value_3d(stressyzr_hxhyiz, s%hx, s%hy, s%gz, s%interp_hx, s%interp_hy, s%interp_iz, &
-                    .false., yn_free_surface, block, eta_dz_scaling_i) &
-                + source_value_3d(stressyzr_hxiyhz, s%hx, s%gy, s%hz, s%interp_hx, s%interp_iy, s%interp_hz, &
-                    .true., yn_free_surface, block, eta_dz_scaling_h) &
-                + source_value_3d(stressyzr_ixhyhz, s%gx, s%hy, s%hz, s%interp_ix, s%interp_hy, s%interp_hz, &
-                    .true., yn_free_surface, block, eta_dz_scaling_h)
-            v(:, 5) = source_value_3d(stressxzr_ixiyiz, s%gx, s%gy, s%gz, s%interp_ix, s%interp_iy, s%interp_iz, &
-                    .false., yn_free_surface, block, eta_dz_scaling_i) &
-                + source_value_3d(stressxzr_hxhyiz, s%hx, s%hy, s%gz, s%interp_hx, s%interp_hy, s%interp_iz, &
-                    .false., yn_free_surface, block, eta_dz_scaling_i) &
-                + source_value_3d(stressxzr_hxiyhz, s%hx, s%gy, s%hz, s%interp_hx, s%interp_iy, s%interp_hz, &
-                    .true., yn_free_surface, block, eta_dz_scaling_h) &
-                + source_value_3d(stressxzr_ixhyhz, s%gx, s%hy, s%hz, s%interp_ix, s%interp_hy, s%interp_hz, &
-                    .true., yn_free_surface, block, eta_dz_scaling_h)
-            v(:, 6) = source_value_3d(stressxyr_ixiyiz, s%gx, s%gy, s%gz, s%interp_ix, s%interp_iy, s%interp_iz, &
-                    .false., yn_free_surface, block, eta_dz_scaling_i) &
-                + source_value_3d(stressxyr_hxhyiz, s%hx, s%hy, s%gz, s%interp_hx, s%interp_hy, s%interp_iz, &
-                    .false., yn_free_surface, block, eta_dz_scaling_i) &
-                + source_value_3d(stressxyr_hxiyhz, s%hx, s%gy, s%hz, s%interp_hx, s%interp_iy, s%interp_hz, &
-                    .true., yn_free_surface, block, eta_dz_scaling_h) &
-                + source_value_3d(stressxyr_ixhyhz, s%gx, s%hy, s%hz, s%interp_ix, s%interp_hy, s%interp_hz, &
-                    .true., yn_free_surface, block, eta_dz_scaling_h)
-
-            ! Per-source factor of the moment density in add_source; the nominal cell size, common
-            ! to all sources, is left out
-            col = 1.0
-            if (yn_free_surface) then
-                col = (topo_max + depth_max)/(topo_ixiy(s%gx, s%gy) + depth_max)
-            end if
-            g = col*(v(1, :) + matmul(transpose(b), v(2, :)))
-
-            grad_mt(1) = grad_mt(1) - g(1)*dstf_dt(t, i)
-            grad_mt(2) = grad_mt(2) - g(2)*dstf_dt(t, i)
-            grad_mt(3) = grad_mt(3) - g(3)*dstf_dt(t, i)
-            grad_mt(4) = grad_mt(4) - g(6)*dstf_dt(t, i)
-            grad_mt(5) = grad_mt(5) - g(5)*dstf_dt(t, i)
-            grad_mt(6) = grad_mt(6) - g(4)*dstf_dt(t, i)
 
             end associate
 
         end do
 
     end subroutine
+
+    !
+    !> Strain (xx, yy, zz, 2*yz, 2*xz, 2*xy) of the adjoint stress r (xx, yy, zz, yz, xz, xy) at the point
+    !> (i, j, k) of a stress set
+    !
+    function adjoint_strain(i, j, k, set, r) result(e)
+
+        integer, intent(in) :: i, j, k
+        character(len=*), intent(in) :: set
+        real, dimension(6), intent(in) :: r
+        real, dimension(6) :: e
+
+        real, dimension(6, 6) :: c
+
+        c = stress_stiffness(i, j, k, set)
+        if (c(4, 4) > 0 .and. c(5, 5) > 0 .and. c(6, 6) > 0) then
+            e = solve(c, r)
+        else
+            ! The strain of a fluid does not follow from its stress
+            e = 0
+        end if
+
+    end function
 
 end submodule

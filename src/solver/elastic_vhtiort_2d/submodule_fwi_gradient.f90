@@ -604,31 +604,81 @@ contains
     end subroutine
 
     !
-    !> Compute source parameter gradients: the transpose of the moment-tensor injection of add_source.
-    !> With a free surface, add_source adds -m*mxx and -m*(mxx - 2*c13/c33*mzz) to sxx at the source
-    !> points (sums v(1) below) and their mirror points (v(2)), -m*mzz and m*mzz to szz, and -m*mxz
-    !> and m*mxz to sxz.
+    !> Compute source parameter gradients: the strain of the adjoint wavefield at the source, interpolated with
+    !> the weights of the source, times the source time function. This is the transpose of the moment-tensor
+    !> injection of add_source. With mirror images, the strain in the rows above the free surface is the mirror
+    !> image (exx, -ezz - 2*c13/c33*exx, -exz) of the strain below it.
     !
     subroutine compute_gradient_source(t)
 
         integer, intent(in) :: t
 
-        integer :: i
-        real :: r13
-        real, dimension(2) :: vxx, vzz, vxz
+        integer :: k, l, m, i, j, irx, irz
+        logical :: yn_image, mirror
+        real :: exx, ezz, exz, r13, w
+        real, dimension(3) :: g
 
-        do i = 1, sgmtr%ns
+        ! The energy-preserving free surface needs no mirror images
+        yn_image = yn_free_surface .and. .not. yn_energy_preserving
 
-            associate (s => sgmtr%srcr(i))
+        do k = 1, sgmtr%ns
 
-            vxx = source_value_2d(stressxxr, s%gx, s%gz, s%interp_ix, s%interp_iz, .false., yn_free_surface, dz_scaling_i)
-            vzz = source_value_2d(stresszzr, s%gx, s%gz, s%interp_ix, s%interp_iz, .false., yn_free_surface, dz_scaling_i)
-            vxz = source_value_2d(stressxzr, s%hx, s%hz, s%interp_hx, s%interp_hz, .true., yn_free_surface, dz_scaling_h)
-            r13 = c13(s%gx, 1)/c33(s%gx, 1)
+            associate (s => sgmtr%srcr(k))
 
-            grad_mt(1) = grad_mt(1) - (vxx(1) + vxx(2))*dstf_dt(t, i)
-            grad_mt(3) = grad_mt(3) - (vzz(1) - vzz(2) - 2.0*r13*vxx(2))*dstf_dt(t, i)
-            grad_mt(5) = grad_mt(5) - (vxz(1) - vxz(2))*dstf_dt(t, i)
+            ! Time step t records the data before it adds the source; therefore, the adjoint wavefield of
+            ! step t belongs to the source sample of step t - 1
+            l = t - 1 - nint(s%t0/dt)
+
+            if (l >= 1 .and. l <= s%nt) then
+
+                r13 = c13(s%gx, 1)/c33(s%gx, 1)
+
+                g = 0
+                do irz = -nkw, nkw
+                    do irx = -nkw, nkw
+
+                        i = s%gx + irx
+                        j = s%gz + irz
+                        mirror = yn_image .and. j < 1
+                        if (mirror) then
+                            j = 2 - j
+                        end if
+                        exx = s11(i, j)*stressxxr(i, j) + s13(i, j)*stresszzr(i, j)
+                        ezz = s13(i, j)*stressxxr(i, j) + s33(i, j)*stresszzr(i, j)
+                        if (mirror) then
+                            ezz = -ezz - 2.0*r13*exx
+                        else if (yn_image .and. j == 1) then
+                            ! On the surface, the source and its mirror image coincide
+                            ezz = -r13*exx
+                        end if
+                        g(1:2) = g(1:2) + s%interp_ix(irx)*s%interp_iz(irz)*[exx, ezz]
+
+                        i = s%hx + irx
+                        j = s%hz + irz
+                        mirror = yn_image .and. j < 2
+                        if (mirror) then
+                            j = 3 - j
+                        end if
+                        ! Integer rows m and m + 1 next to the half-integer row j, and the weight of row m + 1
+                        if (yn_energy_preserving) then
+                            m = jz_h(j - 1)
+                            w = wz_h(j - 1)
+                        else
+                            m = j - 1
+                            w = 0.5
+                        end if
+                        exz = 0.5*((1.0 - w)*sum(s55(i - 1:i, m)) + w*sum(s55(i - 1:i, m + 1)))*stressxzr(i, j)
+                        if (mirror) then
+                            exz = -exz
+                        end if
+                        g(3) = g(3) + s%interp_hx(irx)*s%interp_hz(irz)*exz
+
+                    end do
+                end do
+
+                grad_mt([1, 3, 5]) = grad_mt([1, 3, 5]) + g*s%stf(l)*s%amp
+
+            end if
 
             end associate
 

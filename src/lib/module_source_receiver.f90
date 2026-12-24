@@ -1270,7 +1270,7 @@ contains
     !
     !> Transpose of add_source_value_2d: the sums of the 2D field w weighted by the interpolation
     !> weights wx(irx)*wz(irz) (and zscale) over the points where add_source_value_2d adds the source
-    !> (v(1)) and its mirror image (v(2)), as needed for the gradient with respect to source parameters
+    !> (v(1)) and its mirror image (v(2)), as needed for the particle-velocity receivers of acoustic media
     !
     function source_value_2d(w, gx, gz, wx, wz, half, free_surface, zscale) result(v)
 

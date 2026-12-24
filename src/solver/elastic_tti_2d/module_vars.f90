@@ -23,7 +23,7 @@ module elastic_tti_2d_vars
     use mod_su
     use mod_source_receiver, only: source_receiver_geometry
     use mod_utility, only: check_dt_f0
-    use mod_source_receiver, only: nkw, add_source_value_2d, source_value_2d
+    use mod_source_receiver, only: nkw, add_source_value_2d
     use mod_anisotropy, only: thomsen_to_cij, alkhalifah_tsvankin_to_cij, min_max_phase_velocity_2d
     use mod_free_surface
 
@@ -172,7 +172,6 @@ module elastic_tti_2d_vars
 
     logical :: yn_update_medium = .true.
     logical :: yn_update_source = .false.
-    real, allocatable, dimension(:, :) :: dstf_dt
     real, allocatable, dimension(:) :: grad_mt
 
 contains
@@ -339,6 +338,33 @@ contains
     end subroutine average_medium
 
     !
+    !> The 3x3 stiffness matrix (xx, zz, xz) at a grid point of the stresses, as in the stress update: at the
+    !> integer (half = .false.) or the half-integer (half = .true.) rows and columns
+    !
+    function stress_stiffness(i, j, half) result(c)
+
+        integer, intent(in) :: i, j
+        logical, intent(in) :: half
+        real, dimension(3, 3) :: c
+
+        real, dimension(6) :: a
+
+        if (.not. half) then
+            a = [c11(i, j), c13(i, j), c15(i, j), c33(i, j), c35(i, j), c55(i, j)]
+        else if (.not. yn_energy_preserving) then
+            a = 0.25*[sum(c11(i - 1:i, j - 1:j)), sum(c13(i - 1:i, j - 1:j)), sum(c15(i - 1:i, j - 1:j)), &
+                sum(c33(i - 1:i, j - 1:j)), sum(c35(i - 1:i, j - 1:j)), sum(c55(i - 1:i, j - 1:j))]
+        else if (j > 1) then
+            a = [c11_h(i, j), c13_h(i, j), c15_h(i, j), c33_h(i, j), c35_h(i, j), c55_h(i, j)]
+        else
+            ! Above the free surface
+            a = 0
+        end if
+        c = reshape(a([1, 2, 3, 2, 4, 5, 3, 5, 6]), [3, 3])
+
+    end function
+
+    !
     !> Prepare modeling-related arrays and parameters
     !
     subroutine prepare_modeling(this)
@@ -352,7 +378,6 @@ contains
         real, allocatable, dimension(:, :) :: mdispersion, mstability, topo
         real, allocatable, dimension(:) :: stp, rtp
         real :: dz0, rdz
-        integer :: nbeg, nend
 
         nx = this%nx
         nz = this%nz
@@ -916,19 +941,11 @@ contains
         nc_mt = this%nc_mt
         if (norm2(this%mt) > 0) then
 
-            dstf_dt = zeros(nt, sgmtr%ns)
-
             do i = 1, sgmtr%ns
                 sgmtr%srcr(i)%mechanism = 'mt'
                 sgmtr%srcr(i)%moment_tensor(1, 1) = this%mt(1)
                 sgmtr%srcr(i)%moment_tensor(3, 3) = this%mt(3)
                 sgmtr%srcr(i)%moment_tensor(1, 3) = this%mt(5)
-
-                nbeg = nint(sgmtr%srcr(i)%t0/dt) + 1
-                nend = nbeg + sgmtr%srcr(i)%nt - 1
-                dstf_dt(nbeg:nend, i) = sgmtr%srcr(i)%stf
-                dstf_dt(:, i) = deriv(dstf_dt(:, i))
-
             end do
 
         end if

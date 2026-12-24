@@ -24,7 +24,7 @@ module elastic_tti_3d_vars
     use mod_su
     use mod_source_receiver, only: source_receiver_geometry
     use mod_utility, only: check_dt_f0
-    use mod_source_receiver, only: nkw, add_source_value_3d, source_value_3d
+    use mod_source_receiver, only: nkw, add_source_value_3d
     use mod_anisotropy, only: thomsen_to_cij, alkhalifah_tsvankin_to_cij, min_max_phase_velocity_3d
     use mod_free_surface
     use mpi_f08
@@ -366,7 +366,6 @@ module elastic_tti_3d_vars
     real, allocatable, dimension(:) :: grad_mt
     logical :: yn_update_medium = .true.
     logical :: yn_update_source = .false.
-    real, allocatable, dimension(:, :) :: dstf_dt
 
 contains
 
@@ -486,7 +485,6 @@ contains
         real :: wmin, wmax
         real :: stable_eta_max, rayleigh_vs, rdz
         real, allocatable, dimension(:, :) :: surface_vs
-        integer :: nbeg, nend
 
         nx = this%nx
         ny = this%ny
@@ -1410,8 +1408,6 @@ contains
         nc_mt = this%nc_mt
         if (norm2(this%mt) > 0) then
 
-            dstf_dt = zeros(nt, sgmtr%ns)
-
             do i = 1, sgmtr%ns
                 sgmtr%srcr(i)%mechanism = 'mt'
                 sgmtr%srcr(i)%moment_tensor(1, 1) = this%mt(1)
@@ -1420,12 +1416,6 @@ contains
                 sgmtr%srcr(i)%moment_tensor(1, 2) = this%mt(4)
                 sgmtr%srcr(i)%moment_tensor(1, 3) = this%mt(5)
                 sgmtr%srcr(i)%moment_tensor(2, 3) = this%mt(6)
-
-                nbeg = nint(sgmtr%srcr(i)%t0/dt) + 1
-                nend = nbeg + sgmtr%srcr(i)%nt - 1
-                dstf_dt(nbeg:nend, i) = sgmtr%srcr(i)%stf
-                dstf_dt(:, i) = deriv(dstf_dt(:, i))
-
             end do
 
         end if
@@ -1495,6 +1485,64 @@ contains
         c(6, :) = [c16(i, j, k), c26(i, j, k), c36(i, j, k), c46(i, j, k), c56(i, j, k), c66(i, j, k)]
 
     end function stiffness
+
+    !
+    !> The 6x6 stiffness matrix (xx, yy, zz, yz, xz, xy) at the point (i, j, k) of a stress set, as in the stress update
+    !
+    function stress_stiffness(i, j, k, set) result(c)
+
+        integer, intent(in) :: i, j, k
+        character(len=*), intent(in) :: set
+        real, dimension(6, 6) :: c
+
+        ! Position of the matrix elements among the 21 stiffnesses of average_medium_layered
+        integer, dimension(36), parameter :: id = [ &
+            1, 2, 3, 4, 5, 6, &
+            2, 7, 8, 9, 10, 11, &
+            3, 8, 12, 13, 14, 15, &
+            4, 9, 13, 16, 17, 18, &
+            5, 10, 14, 17, 19, 20, &
+            6, 11, 15, 18, 20, 21]
+        integer :: l
+        real :: w
+
+        ! Integer rows l and l + 1 next to the half-integer row k, and the weight of row l + 1
+        if (yn_energy_preserving) then
+            l = jz_h(k - 1)
+            w = wz_h(k - 1)
+        else
+            l = k - 1
+            w = 0.5
+        end if
+
+        select case (set)
+
+            case ('ixiyiz')
+                c = stiffness(i, j, k)
+
+            case ('hxhyiz')
+                c = 0.25*(stiffness(i - 1, j - 1, k) + stiffness(i, j - 1, k) &
+                    + stiffness(i - 1, j, k) + stiffness(i, j, k))
+
+            case ('hxiyhz')
+                if (yn_layered_average) then
+                    c = reshape(cij_hxiyhz(id, i, j, k), [6, 6])
+                else
+                    c = 0.5*((1.0 - w)*(stiffness(i - 1, j, l) + stiffness(i, j, l)) &
+                        + w*(stiffness(i - 1, j, l + 1) + stiffness(i, j, l + 1)))
+                end if
+
+            case ('ixhyhz')
+                if (yn_layered_average) then
+                    c = reshape(cij_ixhyhz(id, i, j, k), [6, 6])
+                else
+                    c = 0.5*((1.0 - w)*(stiffness(i, j - 1, l) + stiffness(i, j, l)) &
+                        + w*(stiffness(i, j - 1, l + 1) + stiffness(i, j, l + 1)))
+                end if
+
+        end select
+
+    end function
 
     !
     !> Equivalent medium of two horizontal layers with the stiffnesses a and the thicknesses w (see

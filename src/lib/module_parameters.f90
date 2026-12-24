@@ -692,8 +692,6 @@ contains
         else
             yn_update_source = .false.
         end if
-        call assert(.not. (yn_update_source .and. yn_free_surface .and. free_surface_method == 'energy-preserving'), &
-            ' <read_parameter> Error: MT inversion needs free_surface_method = refined-mesh. ')
 
 #endif
 

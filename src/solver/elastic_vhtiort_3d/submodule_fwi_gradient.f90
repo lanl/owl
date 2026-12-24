@@ -868,54 +868,124 @@ contains
     end subroutine
 
     !
-    !> Compute source parameter gradients: the transpose of the moment-tensor injection of add_source,
-    !> which adds the moment components at the source points (sums v(1) below) and, with a free
-    !> surface, the images mxx - 2*c13/c33*mzz, myy - 2*c23/c33*mzz, -mzz, mxy, -mxz and -myz at the
-    !> mirror points (sums v(2)). The sums of this rank are reduced over the ranks after the time loop.
+    !> Compute source parameter gradients: the strain of the adjoint wavefield at the source, interpolated with
+    !> the weights of the source, times the source time function. This is the transpose of the moment-tensor
+    !> injection of add_source. With mirror images, the strain in the rows above the free surface is the mirror
+    !> image (exx, eyy, -ezz - 2*c13/c33*exx - 2*c23/c33*eyy, exy, -exz, -eyz) of the strain below it. The sums
+    !> of this rank are reduced over the ranks after the time loop.
     !
     subroutine compute_gradient_source(t)
 
         integer, intent(in) :: t
 
-        integer :: i
-        integer, dimension(6) :: block
-        real :: ratio(1:2)
-        real, dimension(2) :: vxx, vyy, vzz, vxy, vxz, vyz
+        integer :: n, l, m, i, j, k, irx, iry, irz
+        logical :: yn_image, mirror
+        real :: w, wm, ratio(1:2)
+        real, dimension(3) :: e
+        real, dimension(6) :: g
 
-        block = [nx1_interior, nx2_interior, ny1_interior, ny2_interior, nz1_interior, nz2_interior]
+        ! The energy-preserving free surface needs no mirror images
+        yn_image = yn_free_surface .and. .not. yn_energy_preserving
 
-        do i = 1, sgmtr%ns
+        do n = 1, sgmtr%ns
 
-            associate (s => sgmtr%srcr(i))
+            associate (s => sgmtr%srcr(n))
 
-            ! Free-surface conversion ratios c13/c33 and c23/c33 at the surface above the source
-            ratio = 0
-            if (yn_free_surface) then
-                if (is_in_block(s%gx, s%gy, 1)) then
-                    ratio = [c13(s%gx, s%gy, 1), c23(s%gx, s%gy, 1)]/c33(s%gx, s%gy, 1)
+            ! Time step t records the data before it adds the source; therefore, the adjoint wavefield of
+            ! step t belongs to the source sample of step t - 1
+            l = t - 1 - nint(s%t0/dt)
+
+            if (l >= 1 .and. l <= s%nt) then
+
+                ! Free-surface conversion ratios c13/c33 and c23/c33 at the surface above the source
+                ratio = 0
+                if (yn_image) then
+                    if (is_in_block(s%gx, s%gy, 1)) then
+                        ratio = [c13(s%gx, s%gy, 1), c23(s%gx, s%gy, 1)]/c33(s%gx, s%gy, 1)
+                    end if
+                    call allreduce_array_group(ratio)
                 end if
-                call allreduce_array_group(ratio)
+
+                g = 0
+                do irz = -nkw, nkw
+                    do iry = -nkw, nkw
+                        do irx = -nkw, nkw
+
+                            ! Strains xx, yy, zz
+                            i = s%gx + irx
+                            j = s%gy + iry
+                            k = s%gz + irz
+                            mirror = yn_image .and. k < 1
+                            if (mirror) then
+                                k = 2 - k
+                            end if
+                            if (is_in_block(i, j, k)) then
+                                if (c55(i, j, k) > 0) then
+                                    e(1) = s11(i, j, k)*stressxxr(i, j, k) + s12(i, j, k)*stressyyr(i, j, k) &
+                                        + s13(i, j, k)*stresszzr(i, j, k)
+                                    e(2) = s12(i, j, k)*stressxxr(i, j, k) + s22(i, j, k)*stressyyr(i, j, k) &
+                                        + s23(i, j, k)*stresszzr(i, j, k)
+                                    e(3) = s13(i, j, k)*stressxxr(i, j, k) + s23(i, j, k)*stressyyr(i, j, k) &
+                                        + s33(i, j, k)*stresszzr(i, j, k)
+                                    if (mirror) then
+                                        e(3) = -e(3) - 2.0*(ratio(1)*e(1) + ratio(2)*e(2))
+                                    else if (yn_image .and. k == 1) then
+                                        ! On the surface, the source and its mirror image coincide
+                                        e(3) = -ratio(1)*e(1) - ratio(2)*e(2)
+                                    end if
+                                    g(1:3) = g(1:3) + s%interp_ix(irx)*s%interp_iy(iry)*s%interp_iz(irz)*e
+                                end if
+                            end if
+
+                            ! Strain xy
+                            i = s%hx + irx
+                            j = s%hy + iry
+                            if (is_in_block(i, j, k)) then
+                                w = s%interp_hx(irx)*s%interp_hy(iry)*s%interp_iz(irz)
+                                g(4) = g(4) + w*0.25*sum(s66(i - 1:i, j - 1:j, k))*stressxyr(i, j, k)
+                            end if
+
+                            ! Strains xz and yz, with the opposite sign in the mirror image
+                            k = s%hz + irz
+                            mirror = yn_image .and. k < 2
+                            if (mirror) then
+                                k = 3 - k
+                            end if
+                            ! Integer rows m and m + 1 next to the half-integer row k, and the weight of row m + 1
+                            if (yn_energy_preserving) then
+                                m = jz_h(k - 1)
+                                wm = wz_h(k - 1)
+                            else
+                                m = k - 1
+                                wm = 0.5
+                            end if
+                            j = s%gy + iry
+                            if (is_in_block(i, j, k)) then
+                                w = s%interp_hx(irx)*s%interp_iy(iry)*s%interp_hz(irz)
+                                if (mirror) then
+                                    w = -w
+                                end if
+                                g(5) = g(5) + w*0.5*((1.0 - wm)*sum(s55(i - 1:i, j, m)) &
+                                    + wm*sum(s55(i - 1:i, j, m + 1)))*stressxzr(i, j, k)
+                            end if
+                            i = s%gx + irx
+                            j = s%hy + iry
+                            if (is_in_block(i, j, k)) then
+                                w = s%interp_ix(irx)*s%interp_hy(iry)*s%interp_hz(irz)
+                                if (mirror) then
+                                    w = -w
+                                end if
+                                g(6) = g(6) + w*0.5*((1.0 - wm)*sum(s44(i, j - 1:j, m)) &
+                                    + wm*sum(s44(i, j - 1:j, m + 1)))*stressyzr(i, j, k)
+                            end if
+
+                        end do
+                    end do
+                end do
+
+                grad_mt(1:6) = grad_mt(1:6) + g*s%stf(l)*s%amp
+
             end if
-
-            vxx = source_value_3d(stressxxr, s%gx, s%gy, s%gz, s%interp_ix, s%interp_iy, s%interp_iz, &
-                .false., yn_free_surface, block, dz_scaling_i)
-            vyy = source_value_3d(stressyyr, s%gx, s%gy, s%gz, s%interp_ix, s%interp_iy, s%interp_iz, &
-                .false., yn_free_surface, block, dz_scaling_i)
-            vzz = source_value_3d(stresszzr, s%gx, s%gy, s%gz, s%interp_ix, s%interp_iy, s%interp_iz, &
-                .false., yn_free_surface, block, dz_scaling_i)
-            vxy = source_value_3d(stressxyr, s%hx, s%hy, s%gz, s%interp_hx, s%interp_hy, s%interp_iz, &
-                .false., yn_free_surface, block, dz_scaling_i)
-            vxz = source_value_3d(stressxzr, s%hx, s%gy, s%hz, s%interp_hx, s%interp_iy, s%interp_hz, &
-                .true., yn_free_surface, block, dz_scaling_h)
-            vyz = source_value_3d(stressyzr, s%gx, s%hy, s%hz, s%interp_ix, s%interp_hy, s%interp_hz, &
-                .true., yn_free_surface, block, dz_scaling_h)
-
-            grad_mt(1) = grad_mt(1) - (vxx(1) + vxx(2))*dstf_dt(t, i)
-            grad_mt(2) = grad_mt(2) - (vyy(1) + vyy(2))*dstf_dt(t, i)
-            grad_mt(3) = grad_mt(3) - (vzz(1) - vzz(2) - 2.0*ratio(1)*vxx(2) - 2.0*ratio(2)*vyy(2))*dstf_dt(t, i)
-            grad_mt(4) = grad_mt(4) - (vxy(1) + vxy(2))*dstf_dt(t, i)
-            grad_mt(5) = grad_mt(5) - (vxz(1) - vxz(2))*dstf_dt(t, i)
-            grad_mt(6) = grad_mt(6) - (vyz(1) - vyz(2))*dstf_dt(t, i)
 
             end associate
 
