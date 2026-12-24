@@ -1095,15 +1095,49 @@ contains
 
     end subroutine compute_step_size_linesearch
 
+    !
+    !> Misfits that determine the step size: one for each shot if each shot has its own step size, otherwise their sum
+    !
+    function misfit_for_step_size() result(m)
+
+        real, allocatable, dimension(:) :: m
+
+        if (yn_step_per_shot) then
+            m = step_misfit
+        else
+            m = [sum(step_misfit)]
+        end if
+
+    end function
+
+    !
+    !> Calculate the step size at the minimum of the parabola through the misfits of the current model and of two
+    !> trial steps
+    !
+    !> In an inversion for moment tensors only, each shot has its own step size: the data of a shot are linear in its
+    !> moment tensor and do not depend on the other shots; therefore, its L2 misfit is exactly a parabola
+    !
     subroutine compute_step_size_quadratic
 
-        integer :: cnt
+        integer :: cnt, i
         real :: step0, misfit0, step1, misfit1, step2, misfit2
+        real, allocatable, dimension(:) :: m0, m1, m2, m3, num, den, best, step
+        real, allocatable, dimension(:, :) :: srch
         character(len=1024) :: dir_from, dir_to
 
         ! Print info
         if (rankid == 0) then
             call warn(' >>>>>>>>>> Computing step size ')
+        end if
+
+        if (yn_step_per_shot) then
+            ! Scale the largest component of the search direction of each shot to 1, so that the trial steps suit
+            ! strong and weak shots
+            srch = reshape(model_srch(1)%array, [nc_mt, ns])
+            do i = 1, ns
+                srch(:, i) = srch(:, i)/max(maxval(abs(srch(:, i))), float_tiny)
+            end do
+            model_srch(1)%array = reshape(srch, shape(model_srch(1)%array))
         end if
 
         ! Calculate the initial step size
@@ -1139,25 +1173,67 @@ contains
 
         step0 = 0.0
         misfit0 = data_misfit(iter)
+        m0 = misfit_for_step_size()
         call print_step_info(0, step0, misfit0)
         call mpibarrier
 
         step1 = 0.1*step_scaling_factor
         call compute_step_misfit(step1, misfit1)
+        m1 = misfit_for_step_size()
         call print_step_info(1, step1, misfit1)
         call mpibarrier
 
         step2 = step_scaling_factor
         call compute_step_misfit(step2, misfit2)
+        m2 = misfit_for_step_size()
         call print_step_info(2, step2, misfit2)
         call mpibarrier
 
-        step_scaling_factor = &
-            0.5*((misfit0 - misfit2)*step1**2 + (-misfit0 + misfit1)*step2**2) &
-            /(-(misfit2*step1) + misfit0*(step1 - step2) + misfit1*step2)
-        call compute_step_misfit(step_scaling_factor, data_misfit(iter))
-        call print_step_info(3, step_scaling_factor, data_misfit(iter))
-        call mpibarrier
+        ! The best of the three step sizes so far
+        best = zeros(size(m0))
+        where (m1 < m0)
+            best = step1
+        end where
+        where (m2 < min(m0, m1))
+            best = step2
+        end where
+
+        ! Minimum of the parabola, if it has one
+        num = 0.5*((m0 - m2)*step1**2 + (-m0 + m1)*step2**2)
+        den = -(m2*step1) + m0*(step1 - step2) + m1*step2
+        step = best
+        where (den < 0)
+            step = num/den
+        end where
+
+        do cnt = 3, 4
+
+            if (yn_step_per_shot) then
+                ! The search direction of each shot times its step size
+                model_srch(1)%array = reshape(srch*spread(step, 1, nc_mt), shape(model_srch(1)%array))
+                step_scaling_factor = 1.0
+                if (rankid == 0) then
+                    call warn(date_time_compact()//' Step sizes of the shots: '//num2str(minval(step), '(es)') &
+                        //' ~ '//num2str(maxval(step), '(es)'))
+                end if
+            else
+                step_scaling_factor = step(1)
+            end if
+
+            call compute_step_misfit(step_scaling_factor, data_misfit(iter))
+            call print_step_info(cnt, step_scaling_factor, data_misfit(iter))
+            call mpibarrier
+
+            ! If the fitted step size does not give the smallest misfit, use the best of the other step sizes
+            m3 = misfit_for_step_size()
+            if (all(m3 <= min(m0, m1, m2))) then
+                exit
+            end if
+            where (m3 > min(m0, m1, m2))
+                step = best
+            end where
+
+        end do
 
         if (rankid == 0) then
             ! This only executed by rank0

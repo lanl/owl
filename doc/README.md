@@ -567,7 +567,7 @@ Parameters with defaults, such as `rho`, are loaded from `model_update` or `mode
 
 #### > Misfit Parameters
 
-`OWL` computes adjoint sources from the selected `misfit_type`. Before computing the misfit, traces are skipped when the receiver weight is zero, the observed or synthetic trace norm is zero, or either trace norm is below `trace_discard_threshold` times the maximum trace norm for that component. Set `trace_discard_threshold = 0` to keep traces whose synthetic vanishes by symmetry, such as the horizontal components at receivers directly above a source in a laterally uniform model.
+`OWL` computes adjoint sources from the selected `misfit_type`. Before computing the misfit, traces are skipped when the receiver weight is zero, the observed or synthetic trace norm is zero, or either trace norm is below `trace_discard_threshold` times the maximum trace norm for that component. Set `trace_discard_threshold = 0` to keep traces whose synthetic vanishes by symmetry, such as the horizontal components at receivers directly above a source in a laterally uniform model. With `misfit_type = waveform`, a moment-tensor inversion that computes the step size separately for each shot always keeps these traces.
 
 Available misfit types are:
 
@@ -641,7 +641,7 @@ For each model parameter `<name>`:
 
 | Parameter | Type | Description | Default | Required |
 |-----------|------|-------------|---------|----------|
-| `step_size_method` | string | Step-size computation method: `linear`, `quadratic`, or `line-search` | `linear` | no |
+| `step_size_method` | string | Step-size computation method: `linear`, `quadratic`, or `line-search` | `linear`; `quadratic` when `model_update = mt` | no |
 | `jumpout_factor` | float | Misfit acceptance relaxation factor. Trial steps are accepted when the trial misfit is below `jumpout_factor` times the current misfit | `1.0`; `1.05` when `trigger_jumpout` is active | no |
 | `yn_enforce_update` | logical | For `linear` step-size search, force one accepted update trial even if the misfit increases | `.false.` | no |
 | `step_max_<name>` | float | Per-parameter maximum perturbation used by all step-size methods | See model-bounds table above | no |
@@ -653,10 +653,12 @@ Available step-size methods are:
 | Method | Description |
 |--------|-------------|
 | `linear` | Perturbation-based step estimate. OWL first computes an initial trial step (`0.2`, halved until suitable), runs one trial forward/misfit calculation to estimate linearized coefficients, then backtracks by halving until the trial misfit is acceptable. If no acceptable trial is found within the internal search limit, the step is set to zero. |
-| `quadratic` | Three-point quadratic fit. OWL evaluates the current model, `0.1*step_scaling_factor`, and `step_scaling_factor`, then fits a quadratic step and evaluates that step. |
+| `quadratic` | Three-point quadratic fit. OWL evaluates the current model, `0.1*step_scaling_factor`, and `step_scaling_factor`, then fits a quadratic step and evaluates that step. If the fitted step does not give the smallest misfit, OWL uses the best of the other steps. |
 | `line-search` | Quadratic-plus-bisection line search. OWL brackets the search between zero and the largest suitable initial step, tries the right endpoint and midpoint, then alternates quadratic interpolation and bisection until the internal search limit or a small interval is reached. If the best trial misfit remains above `jumpout_factor` times the current misfit, the step is set to zero. |
 
 All three methods save `updated_<name>.bin` files in the iteration model directory after applying the final step. Trial synthetics may be written in scratch and moved into the iteration synthetic directory when the trial is accepted.
+
+When `model_update = mt`, the data of a shot are linear in its moment tensor and do not depend on the other shots. With `search_method = cg` and `step_size_method = quadratic` (the defaults), `OWL` therefore computes the search direction and the step size separately for each shot. `step_max_mt` then sets only the size of the trial steps.
 
 #### > Regularization
 

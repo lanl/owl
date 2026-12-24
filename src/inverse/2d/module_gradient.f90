@@ -376,6 +376,10 @@ contains
                     case ('mt', 'stf')
 
                         call grd%input(tidy(shot_prefix)//'_grad_'//tidy(model_name(i))//'.grd')
+                        if (.not. yn_step_per_shot .and. any(grd%array /= 0)) then
+                            ! All shots share one step size; therefore, scale their gradients to the same size
+                            grd%array = grd%array/maxval(abs(grd%array))
+                        end if
                         model_grad(i)%array(:, ishot) = model_grad(i)%array(:, ishot) + grd%array(:, 1)
                         call warn(date_time_compact()//' Shot '//num2str(set_srcid(ishot))//' '//tidy(model_name(i))//' merged.')
 

@@ -97,6 +97,61 @@ contains
     end function compute_search_direction_cg_single_parameter
 
     !
+    !> Calculate search direction in Conjugate-Gradient framework separately for each shot
+    !
+    !> The data of a shot depend only on its own moment tensor; therefore, the Polak-Ribière formula uses only
+    !> the gradients of this shot. Double precision avoids an underflow of the sums for weak shots
+    !
+    function compute_search_direction_cg_per_shot(parameter_name) result(srch)
+
+        character(len=*), intent(in) :: parameter_name
+        real, allocatable, dimension(:) :: srch
+
+        real, allocatable, dimension(:, :) :: prev_grad, prev_srch, grad, w
+        double precision :: s1, s2
+        integer :: i
+
+        ! Input current gradient
+        grad = zeros(nc_mt, ns)
+        call input_array(grad, dir_iter_model(iter)//'/grad_'//tidy(parameter_name)//'.bin')
+
+        w = -grad
+
+        if (iter > 1) then
+            ! For other iterations update search direction
+
+            ! Input previous gradient and search direction
+            prev_grad = zeros(nc_mt, ns)
+            prev_srch = zeros(nc_mt, ns)
+            call input_array(prev_grad, dir_iter_model(iter - 1)//'/grad_'//tidy(parameter_name)//'.bin')
+            call input_array(prev_srch, dir_iter_model(iter - 1)//'/srch_'//tidy(parameter_name)//'.bin')
+
+            do i = 1, ns
+
+                ! Polak-Ribière formula
+                s1 = sum(dble(prev_grad(:, i))**2)
+                s2 = sum(dble(grad(:, i))*(dble(grad(:, i)) - prev_grad(:, i)))
+
+                if (s1 > 0 .and. s2 > 0) then
+
+                    w(:, i) = -grad(:, i) + real(s2/s1)*prev_srch(:, i)
+
+                    ! Restart with the steepest descent when the direction is not a descent direction
+                    if (sum(dble(grad(:, i))*w(:, i)) >= 0) then
+                        w(:, i) = -grad(:, i)
+                    end if
+
+                end if
+
+            end do
+
+        end if
+
+        srch = flatten(w)
+
+    end function
+
+    !
     !> Caclulate search directions in Limited-memory BFGS framework
     !
     function compute_search_direction_lbfgs_single_parameter(parameter_name) result(srch)
@@ -350,7 +405,11 @@ contains
                         case ('SD', 'sd', 'steepest-descent')
                             tmp = -flatten(model_grad(i)%array)
                         case ('CG', 'cg', 'conjugate-gradient')
-                            tmp = compute_search_direction_cg_single_parameter(model_name(i))
+                            if (yn_step_per_shot) then
+                                tmp = compute_search_direction_cg_per_shot(model_name(i))
+                            else
+                                tmp = compute_search_direction_cg_single_parameter(model_name(i))
+                            end if
                         case ('L-BFGS', 'l-bfgs', 'l-BFGS')
                             tmp = compute_search_direction_lbfgs_single_parameter(model_name(i))
                     end select

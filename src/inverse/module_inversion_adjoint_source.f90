@@ -1676,6 +1676,12 @@ contains
                 amp_obs = norm2(seismo_obs%trace(i)%data)
                 amp_syn = norm2(seismo_syn%trace(i)%data)
 
+                if (yn_step_per_shot .and. misfit_type == 'waveform') then
+                    ! The quadratic step size needs the same traces for all steps; therefore, keep the traces where
+                    ! the synthetic data are zero or small, for example due to the symmetry of the moment tensor
+                    amp_syn = max(m_syn, amp_obs)
+                end if
+
                 if (.not.(gmtr(set_gmtrid(srcindex))%recr(i)%weight == 0 &
                         .or. amp_obs < trace_discard_threshold*m_obs &
                         .or. amp_syn < trace_discard_threshold*m_syn &

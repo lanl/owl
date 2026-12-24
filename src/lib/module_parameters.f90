@@ -313,6 +313,8 @@ module mod_parameters
 
     logical :: yn_update_medium = .true.
     logical :: yn_update_source = .false.
+    ! Whether each shot has its own search direction and step size
+    logical :: yn_step_per_shot = .false.
 
 contains
 
@@ -607,8 +609,6 @@ contains
         !=======================================================================
         call readpar_string(file_parameter, 'search_method', search_method, 'cg')
 
-        call readpar_string(file_parameter, 'step_size_method', step_size_method, 'linear')
-
         call readpar_string(file_parameter, 'file_data_misfit', file_data_misfit, tidy(dir_working)//'/data_misfit.txt')
         call readpar_string(file_parameter, 'file_shot_misfit', file_shot_misfit, tidy(dir_working)//'/shot_misfit.bin')
 
@@ -691,6 +691,19 @@ contains
             yn_update_source = .true.
         else
             yn_update_source = .false.
+        end if
+
+        ! In an inversion for moment tensors only, the data of a shot are linear in its moment tensor and do not depend
+        ! on the other shots; therefore, each shot has its own conjugate-gradient direction and quadratic step size
+        yn_step_per_shot = .false.
+        if (all(model_name == 'mt')) then
+            call readpar_string(file_parameter, 'step_size_method', step_size_method, 'quadratic')
+            select case (model_search_method(1))
+                case ('CG', 'cg', 'conjugate-gradient')
+                    yn_step_per_shot = step_size_method == 'quadratic'
+            end select
+        else
+            call readpar_string(file_parameter, 'step_size_method', step_size_method, 'linear')
         end if
 
 #endif
