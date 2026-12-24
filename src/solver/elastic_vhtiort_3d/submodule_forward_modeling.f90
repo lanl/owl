@@ -174,6 +174,9 @@ contains
                             end do
                         end do
                         !$omp end parallel do
+                        if (yn_energy_preserving) then
+                            snapvz(nx1:nx2, ny1:ny2, nz1:nz2) = vz(nx1:nx2, ny1:ny2, nz1 + 1:nz2 + 1)
+                        end if
 
                         call reduce_array_group(snapvx)
                         call reduce_array_group(snapvy)
@@ -183,7 +186,11 @@ contains
 
                             call map_irregular_to_regular(snapvx, this, [1, this%nx, 1, this%ny, 1, this%nz])
                             call map_irregular_to_regular(snapvy, this, [1, this%nx, 1, this%ny, 1, this%nz])
-                            call map_irregular_to_regular(snapvz, this, [1, this%nx, 1, this%ny, 1, this%nz])
+                            if (yn_energy_preserving) then
+                                call map_half_rows_to_regular(snapvz, this)
+                            else
+                                call map_irregular_to_regular(snapvz, this, [1, this%nx, 1, this%ny, 1, this%nz])
+                            end if
 
 #ifdef _use_hdf5_io_
                             call output_snapshot_hdf5(tidy(dir_snapshot)//'/shot_' &
@@ -274,16 +281,30 @@ contains
 
             ! Wavefield update
             if (yn_free_surface) then
-                call update_wavefield_free_surface(dt, &
-                    stressxx, stressyy, stresszz, &
-                    stressyz, stressxz, stressxy, &
-                    vx, vy, vz, &
-                    memory_pdxxx, memory_pdyxy, memory_pdzxz, &
-                    memory_pdxxy, memory_pdyyy, memory_pdzyz, &
-                    memory_pdxxz, memory_pdyyz, memory_pdzzz, &
-                    memory_pdxvx, memory_pdyvx, memory_pdzvx, &
-                    memory_pdxvy, memory_pdyvy, memory_pdzvy, &
-                    memory_pdxvz, memory_pdyvz, memory_pdzvz)
+                select case (this%free_surface_method)
+                    case ('energy-preserving')
+                        call update_wavefield_free_surface_energy_preserving(dt, &
+                            stressxx, stressyy, stresszz, &
+                            stressyz, stressxz, stressxy, &
+                            vx, vy, vz, &
+                            memory_pdxxx, memory_pdyxy, memory_pdzxz, &
+                            memory_pdxxy, memory_pdyyy, memory_pdzyz, &
+                            memory_pdxxz, memory_pdyyz, memory_pdzzz, &
+                            memory_pdxvx, memory_pdyvx, memory_pdzvx, &
+                            memory_pdxvy, memory_pdyvy, memory_pdzvy, &
+                            memory_pdxvz, memory_pdyvz, memory_pdzvz)
+                    case ('refined-mesh')
+                        call update_wavefield_free_surface(dt, &
+                            stressxx, stressyy, stresszz, &
+                            stressyz, stressxz, stressxy, &
+                            vx, vy, vz, &
+                            memory_pdxxx, memory_pdyxy, memory_pdzxz, &
+                            memory_pdxxy, memory_pdyyy, memory_pdzyz, &
+                            memory_pdxxz, memory_pdyyz, memory_pdzzz, &
+                            memory_pdxvx, memory_pdyvx, memory_pdzvx, &
+                            memory_pdxvy, memory_pdyvy, memory_pdzvy, &
+                            memory_pdxvz, memory_pdyvz, memory_pdzvz)
+                end select
             else
                 call update_wavefield(dt, &
                     stressxx, stressyy, stresszz, &
@@ -298,7 +319,11 @@ contains
             end if
 
             ! Source term
-            call add_source(t)
+            if (yn_energy_preserving) then
+                call add_source_energy_preserving(t)
+            else
+                call add_source(t)
+            end if
 
             if (verbose .and. (mod(t, max(nint(nt/10.0), 1)) == 0 .or. t == 1 .or. t == nt)) then
 

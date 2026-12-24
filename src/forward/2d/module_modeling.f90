@@ -117,6 +117,7 @@ contains
                     solver_elastic_vhtiort%free_surface_dz_refine = free_surface_dz_refine
                     solver_elastic_vhtiort%dz_max = dz_max
                     solver_elastic_vhtiort%free_surface = yn_free_surface
+                    solver_elastic_vhtiort%free_surface_method = free_surface_method
                     solver_elastic_vhtiort%verbose = verbose
                     solver_elastic_vhtiort%gmtr = gmtr(ishot)
                     solver_elastic_vhtiort%compx = yn_compx
@@ -180,6 +181,8 @@ contains
                     solver_elastic_tti%free_surface_dz_refine = free_surface_dz_refine
                     solver_elastic_tti%dz_max = dz_max
                     solver_elastic_tti%free_surface = yn_free_surface
+                    solver_elastic_tti%free_surface_method = free_surface_method
+                    solver_elastic_tti%medium_average = medium_average
                     solver_elastic_tti%file_topo = tidy(file_topo)
                     solver_elastic_tti%topo_interp = tidy(topo_interp)
                     solver_elastic_tti%measure_source_depth_from_surface = measure_source_depth_from_surface

@@ -253,6 +253,7 @@ For elastic media with a topographic free surface (`which_medium = elastic-tti` 
 |--------|---------------------------|
 | Slope of the surface | The mesh follows the surface, so a horizontal derivative also contains a vertical derivative scaled by the slope; ascending and descending slopes reduce the stable `dt` equally |
 | `free_surface_dz_refine` | The vertical grid spacing at the surface is `dz/free_surface_dz_refine` below the highest elevation |
+| `free_surface_method = energy-preserving` | The mesh is not refined, but the stencils near the surface act like a vertical grid spacing of `dz/1.5` |
 | Relief | `OWL` fits the highest elevation into the `nz` grid points and compresses the mesh below lower elevations, so the vertical grid spacing is smaller there |
 
 A smoother topography or a smaller `free_surface_dz_refine` allows a larger `dt`.
@@ -452,8 +453,10 @@ For elastic modeling, FWI, and MT inversion, `OWL` can use a free-surface bounda
 | Parameter | Type | Description | Default | Required |
 |-----------|------|-------------|---------|----------|
 | `yn_free_surface` | logical | Whether to assume free surface boundary condition for the top surface | `.false.` | no |
-| `free_surface_dz_refine` | float | Near-surface vertical mesh-refinement factor | `4.0` | no |
+| `free_surface_method` | string | Free-surface method for elastic media: `refined-mesh` or `energy-preserving` (see below) | `refined-mesh` | no |
+| `free_surface_dz_refine` | float | Near-surface vertical mesh-refinement factor for `refined-mesh`; always 1 for `energy-preserving` | `4.0` | no |
 | `dz_max` | float | Upper bound on the vertical grid spacing of the near-surface-refined mesh; read only when `yn_free_surface` is true | `1.5*dz` | no |
+| `medium_average` | string | Stiffness at the half-integer grid points for `energy-preserving` in `elastic-tti` media: `layered` (equivalent medium of two horizontal layers, for strong contrasts), or `arithmetic` (average of the neighboring grid points, less memory in 3-D) | `layered` | no |
 | `file_topo` | string | Topography file for a topographic free surface | `''` | no |
 | `topo_interp` | string | Interpolation method for the topography file | `cubic` | no |
 | `measure_source_depth_from_surface` | logical | Treat source z values as depths below the free surface | `.false.` | no |
@@ -461,6 +464,66 @@ For elastic modeling, FWI, and MT inversion, `OWL` can use a free-surface bounda
 | `source_vertical_to_surface` | logical | Project source depth vertically to the local surface | `.false.` | no |
 | `receiver_vertical_to_surface` | logical | Project receiver depth vertically to the local surface | `.false.` | no |
 | `yn_save_mesh` | logical | Save generated free-surface or topographic mesh files | `.false.` | no |
+
+The free-surface methods are:
+
+| Method | Near-surface mesh | Description |
+|--------|-------------------|-------------|
+| `refined-mesh` | Refined vertically by `free_surface_dz_refine` | The interior stencils use mirrored stresses and particle velocities above the surface, as in [Gao et al. (2026)](https://doi.org/10.1093/gji/ggag450) |
+| `energy-preserving` | Not refined | One-sided stencils in the first rows below the surface that conserve the elastic energy and contain the free-surface condition (see below) |
+
+The `OWL` paper ([Gao et al., 2026](https://doi.org/10.1093/gji/ggag450)) describes `refined-mesh`, but not `energy-preserving`. `refined-mesh` is the default and reproduces the results of the paper. With the same grid spacing and `dt`, `energy-preserving` simulates surface waves more accurately.
+
+Both methods support modeling and FWI; MT inversion supports only `refined-mesh`. In a synthetic inversion test, use the same method to model the data and to invert them.
+
+#### > Energy-Preserving Free Surface
+
+`free_surface_method = energy-preserving` changes only the finite-difference stencils of the vertical derivatives in the first rows below the surface (11 rows for the default 16th order). These stencils are one-sided and need no values above the surface.
+
+Let $v$ be a component of the particle velocity and $\tau$ a component of the traction on a plane parallel to the surface ($\sigma_{xz}$, $\sigma_{yz}$, or $\sigma_{zz}$ for a flat surface). Integration by parts over the depth $z$ gives
+
+$$
+\int_0^{\infty} v \frac{\partial \tau}{\partial z} dz = -\int_0^{\infty} \tau \frac{\partial v}{\partial z} dz
+$$
+
+for every $v$ if and only if $\tau = 0$ on the surface $z = 0$. `OWL` enforces the discrete form of this equation,
+
+$$
+\mathbf{H}_v \mathbf{D}_{\tau} = -\mathbf{D}_v^{T} \mathbf{H}_{\tau},
+$$
+
+where the matrices $\mathbf{D}_v$ and $\mathbf{D}_{\tau}$ contain the stencils of $\partial v/\partial z$ and $\partial \tau/\partial z$, and the diagonal matrices $\mathbf{H}_v$ and $\mathbf{H}_{\tau}$ contain the heights of the grid rows of $v$ and $\tau$. This is the summation-by-parts property. The surface therefore neither adds nor removes elastic energy, for any medium and any topography, and $\mathbf{D}_{\tau}$ contains the free-surface condition. With topography, the same stencils act along the vertical coordinate of the curvilinear mesh, and $\tau$ is the traction on the mesh planes that follow the surface.
+
+The first integer row and the first half-integer row both lie on the surface, the second and third rows have adapted depths, and the mesh has one extra row. For the 16th order, the depths are
+
+| Row | 1 | 2 | 3 | 4 | 5 | ... |
+|-----|---|---|---|---|---|-----|
+| Integer rows | 0 | 0.337 `dz` | 0.968 `dz` | 2 `dz` | 3 `dz` | ... |
+| Half-integer rows | 0 | 0.392 `dz` | 1.339 `dz` | 2.5 `dz` | 3.5 `dz` | ... |
+
+The coefficients are computed once for each `fdorder` and do not depend on the model. `src/lib/free_surface_tables.f90` contains them. They are the solution of the following optimization problem:
+
+| Part | Description |
+|------|-------------|
+| Unknowns | Coefficients of $\mathbf{D}_v$ in the first rows, heights of these rows, and depths of the second and third rows; $\mathbf{D}_{\tau}$ then follows from the equation above |
+| Minimized errors | Numerical against exact solution in a homogeneous, isotropic half-space: phase velocity and amplitude of the Rayleigh wave; reflection coefficients and near-surface motion of plane P and S waves for angles of incidence of 2 to 80 degrees |
+| Range | 2.3 to 50 grid points per S wavelength, with smaller weights for fewer points; ratios of P- to S-wave velocity of 1.45 to 5 |
+| Constraints | Exact derivatives of constant and linear functions; positive row heights; largest wavenumber of the stencils at most 1.5 times that of the interior stencils, which keeps the stable `dt` large |
+| Solution | Weighted least squares by Levenberg-Marquardt iterations; each iteration solves a convex quadratic problem with the constraints |
+
+Conventional summation-by-parts stencils for staggered grids ([O'Reilly et al., 2017](https://doi.org/10.1016/j.jcp.2017.06.030)) differ near the surface in three points:
+
+| Part | Conventional summation-by-parts stencils | `energy-preserving` |
+|------|------------------------------------------|---------------------|
+| Depths of the first rows | Regular | Adapted in the second and third rows |
+| Coefficients | Differentiate polynomials of a given degree exactly | Minimize the errors of the Rayleigh wave, the reflections, and the near-surface motion |
+| Free-surface condition | Added as a penalty term | Contained in $\mathbf{D}_{\tau}$ |
+
+Sources and receivers can lie at any depth, including the surface. In the first rows, the vertical interpolation weights of a receiver are a least-squares fit to fields that decay or oscillate with depth, as surface waves and body waves do. A source uses the same weights, so that source and receiver can be exchanged. In modeling, the medium at the surface can be a fluid (`vs = 0`); at a flat seafloor, `elastic-vhtiort` is more accurate than `elastic-tti`.
+
+For a nearly uniform velocity, the stable `dt` is about twice that of `refined-mesh` with the default refinement. This gain decreases if the velocity increases with depth, because the refined mesh is coarser than `dz` at depth (`dz_max`). The error of the second-order time stepping grows with the square of `dt` and with the propagation distance, so for accurate surface waves set `dt` to at most half of the stable value instead of using `dt = 0`.
+
+In 3-D, the first MPI block in z must contain at least 20 rows for the 16th order; otherwise `OWL` stops and asks to reduce `rankz` or to increase `nz`.
 
 
 ### Inversion

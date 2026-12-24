@@ -43,7 +43,7 @@ def ricker_owl(nt, dt, f0):
 
 
 def lamb_halfspace_velocity(offsets, nt, dt, vp, vs, rho, f0,
-                            nk=6000, kmax_fac=6.0, damp=4.0):
+                            lag=0.0, kmax_fac=6.0, damp=4.0):
     """2D Lamb half-space surface particle-velocity seismograms.
 
     Parameters
@@ -52,7 +52,7 @@ def lamb_halfspace_velocity(offsets, nt, dt, vp, vs, rho, f0,
     nt, dt  : time samples and step (s) — match the owl recording.
     vp,vs,rho : half-space properties.
     f0      : Ricker centre frequency (same wavelet as owl).
-    nk      : number of wavenumbers in the integration.
+    lag     : delay of the source time function (s).
     kmax_fac: k integrated over [-kmax, kmax], kmax = kmax_fac * omega_max / vs.
     damp    : imaginary-frequency factor; omega_I = damp / (nt*dt).
 
@@ -74,12 +74,15 @@ def lamb_halfspace_velocity(offsets, nt, dt, vp, vs, rho, f0,
     omega_r = 2.0 * np.pi * freqs
     omega_max = omega_r[-1]
 
-    # source spectrum (same Ricker as owl)
+    # source spectrum (same Ricker as owl) at the complex frequency omega - i*omega_I
     stf = ricker_owl(nt, dt, f0)
-    STF = np.fft.rfft(stf)
+    STF = np.fft.rfft(stf * np.exp(-omega_I * np.arange(nt) * dt))
+    STF = STF * np.exp(-1j * (omega_r - 1j * omega_I) * lag)
 
-    # wavenumber grid
+    # wavenumber grid.  The integral repeats the source every 2*pi/dk; with
+    # 2*pi/dk = 2*(max offset + vp*T) its images stay out of the time window.
     kmax = kmax_fac * omega_max / beta
+    nk = 2 * int(np.ceil(kmax * (offsets.max() + alpha * T) / np.pi)) + 1
     k = np.linspace(-kmax, kmax, nk)
     dk = k[1] - k[0]
     expo = np.exp(1j * np.outer(k, offsets))        # (nk, n_off)

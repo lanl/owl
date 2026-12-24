@@ -66,7 +66,7 @@ contains
                 end if
             end if
 
-            if (yn_free_surface) then
+            if (yn_free_surface .and. .not. yn_energy_preserving) then
                 ! This is to ensure near surface receivers get correct amplitude
                 !$omp parallel do private(j) schedule(auto)
                 do j = 1, fdhalf
@@ -131,14 +131,26 @@ contains
 
                     if (yn_free_surface) then
 
-                        !$omp parallel do private(i, j) collapse(2)
-                        do j = -pml + 1, nz + pml
-                            do i = -pml + 1, nx + pml
-                                snapvx(i, j) = 0.5*(0.5*sum(vx_hxiz(i:i + 1, j)) + 0.5*sum(vx_ixhz(i, j:j + 1)))
-                                snapvz(i, j) = 0.5*(0.5*sum(vz_hxiz(i:i + 1, j)) + 0.5*sum(vz_ixhz(i, j:j + 1)))
+                        if (yn_energy_preserving) then
+                            ! The half-integer rows are not midway between the integer rows near the surface
+                            !$omp parallel do private(i, j) collapse(2)
+                            do j = 1, nz + pml
+                                do i = -pml + 1, nx + pml
+                                    snapvx(i, j) = 0.5*sum(vx_hxiz(i:i + 1, j))
+                                    snapvz(i, j) = 0.5*sum(vz_hxiz(i:i + 1, j))
+                                end do
                             end do
-                        end do
-                        !$omp end parallel do
+                            !$omp end parallel do
+                        else
+                            !$omp parallel do private(i, j) collapse(2)
+                            do j = -pml + 1, nz + pml
+                                do i = -pml + 1, nx + pml
+                                    snapvx(i, j) = 0.5*(0.5*sum(vx_hxiz(i:i + 1, j)) + 0.5*sum(vx_ixhz(i, j:j + 1)))
+                                    snapvz(i, j) = 0.5*(0.5*sum(vz_hxiz(i:i + 1, j)) + 0.5*sum(vz_ixhz(i, j:j + 1)))
+                                end do
+                            end do
+                            !$omp end parallel do
+                        end if
 
 #ifdef _use_hdf5_io_
                         call output_snapshot_curvilinear_hdf5(tidy(dir_snapshot)//'/shot_' &
@@ -227,29 +239,54 @@ contains
 
             ! Update wavefield
             if (yn_free_surface) then
-                call update_wavefield_free_surface(dt, &
-                    stressxx_ixiz, stresszz_ixiz, stressxz_ixiz, &
-                    stressxx_hxhz, stresszz_hxhz, stressxz_hxhz, &
-                    vx_ixhz, vz_ixhz, &
-                    vx_hxiz, vz_hxiz, &
-                    memory_pdxvx_hxhz, &
-                    memory_pdxvz_hxhz, &
-                    memory_pdxvx_ixiz, &
-                    memory_pdxvz_ixiz, &
-                    memory_pdxxx_hxiz, &
-                    memory_pdxxz_hxiz, &
-                    memory_pdxxx_ixhz, &
-                    memory_pdxxz_ixhz, &
-                    memory_pdzvx_hxhz, &
-                    memory_pdzvz_hxhz, &
-                    memory_pdzvx_ixiz, &
-                    memory_pdzvz_ixiz, &
-                    memory_pdzxx_hxiz, &
-                    memory_pdzxz_hxiz, &
-                    memory_pdzzz_hxiz, &
-                    memory_pdzxx_ixhz, &
-                    memory_pdzxz_ixhz, &
-                    memory_pdzzz_ixhz)
+                select case (this%free_surface_method)
+                    case ('energy-preserving')
+                        call update_wavefield_free_surface_energy_preserving(dt, &
+                            stressxx_ixiz, stresszz_ixiz, stressxz_ixiz, &
+                            stressxx_hxhz, stresszz_hxhz, stressxz_hxhz, &
+                            vx_ixhz, vz_ixhz, &
+                            vx_hxiz, vz_hxiz, &
+                            memory_pdxvx_hxhz, &
+                            memory_pdxvz_hxhz, &
+                            memory_pdxvx_ixiz, &
+                            memory_pdxvz_ixiz, &
+                            memory_pdxxx_hxiz, &
+                            memory_pdxxz_hxiz, &
+                            memory_pdxxx_ixhz, &
+                            memory_pdxxz_ixhz, &
+                            memory_pdzvx_hxhz, &
+                            memory_pdzvz_hxhz, &
+                            memory_pdzvx_ixiz, &
+                            memory_pdzvz_ixiz, &
+                            memory_pdzxz_hxiz, &
+                            memory_pdzzz_hxiz, &
+                            memory_pdzxz_ixhz, &
+                            memory_pdzzz_ixhz)
+                    case ('refined-mesh')
+                        call update_wavefield_free_surface(dt, &
+                            stressxx_ixiz, stresszz_ixiz, stressxz_ixiz, &
+                            stressxx_hxhz, stresszz_hxhz, stressxz_hxhz, &
+                            vx_ixhz, vz_ixhz, &
+                            vx_hxiz, vz_hxiz, &
+                            memory_pdxvx_hxhz, &
+                            memory_pdxvz_hxhz, &
+                            memory_pdxvx_ixiz, &
+                            memory_pdxvz_ixiz, &
+                            memory_pdxxx_hxiz, &
+                            memory_pdxxz_hxiz, &
+                            memory_pdxxx_ixhz, &
+                            memory_pdxxz_ixhz, &
+                            memory_pdzvx_hxhz, &
+                            memory_pdzvz_hxhz, &
+                            memory_pdzvx_ixiz, &
+                            memory_pdzvz_ixiz, &
+                            memory_pdzxx_hxiz, &
+                            memory_pdzxz_hxiz, &
+                            memory_pdzzz_hxiz, &
+                            memory_pdzxx_ixhz, &
+                            memory_pdzxz_ixhz, &
+                            memory_pdzzz_ixhz)
+                end select
             else
                 call update_wavefield(dt, &
                     stressxx_ixiz, stresszz_ixiz, stressxz_ixiz, &
@@ -275,7 +312,11 @@ contains
             end if
 
             ! Source term
-            call add_source(t)
+            if (yn_energy_preserving) then
+                call add_source_energy_preserving(t)
+            else
+                call add_source(t)
+            end if
 
             if (verbose .and. (mod(t, max(nint(nt/10.0), 1)) == 0 .or. t == 1 .or. t == nt)) then
                 call warn(date_time_compact()//' >> Shot '//num2str(sgmtr%id) &

@@ -34,6 +34,12 @@ module elastic_vhtiort_2d_wavefield
     ! Average C55 on (1/2, 1/2) node
 #define c55_eff_xz (4.0/sum(1.0/c55(i:i + 1, j:j + 1)))
 
+    ! The same averages for the energy-preserving free surface, where the half-integer row j + 1 is not midway
+    ! between the integer rows j and j + 1 near the surface. A weight can be zero; float_tiny avoids 0*(1/0) in a fluid
+#define rho_weighted_z ((1.0 - wz_h(j))*rho(i, jz_h(j)) + wz_h(j)*rho(i, jz_h(j) + 1))
+#define c55_weighted_xz (2.0/((1.0 - wz_h(j))*sum(1.0/max(c55(i:i + 1, jz_h(j)), float_tiny)) \
+    + wz_h(j)*sum(1.0/max(c55(i:i + 1, jz_h(j) + 1), float_tiny))))
+
 contains
 
     !
@@ -285,6 +291,143 @@ contains
     end subroutine
 
     !
+    !> Update wavefields with a planar free surface, energy-preserving stencils (module_free_surface.f90)
+    !
+    !> The first fs_m rows use the one-sided free-surface stencils in z. The stencils that act on sxz and szz
+    !> contain the traction-free condition, so no values above the surface are needed. The first integer row has
+    !> szz = 0, which gives its vertical strain from the horizontal one. The first half-integer row is on the
+    !> surface too; its sxz is computed from the strain like in any other row and stays at the level of the
+    !> truncation error.
+    !
+    subroutine update_wavefield_free_surface_energy_preserving(dt, &
+            stressxx, stresszz, stressxz, vx, vz, &
+            memory_pdxvx, memory_pdzvx, memory_pdxvz, memory_pdzvz, &
+            memory_pdxxx, memory_pdzxz, memory_pdxxz, memory_pdzzz)
+
+        real, intent(in) :: dt
+        real, allocatable, dimension(:, :), intent(inout) :: &
+            stressxx, stresszz, stressxz, vx, vz, &
+            memory_pdxvx, memory_pdzvx, memory_pdxvz, memory_pdzvz, &
+            memory_pdxxx, memory_pdzxz, memory_pdxxz, memory_pdzzz
+
+        integer :: i, j
+        real :: pdxvx, pdzvx, pdxvz, pdzvz
+        real :: pdxxx, pdzxz, pdxxz, pdzzz
+        real :: c55_xz
+
+        ! Stress xx, zz
+        !$omp parallel do private(i, j, pdxvx, pdzvz) collapse(2) schedule(auto)
+        do j = 1, nz + pml
+            do i = -pml + 1, nx + pml
+
+                pdxvx = idx*pdxvx_stencil
+                if (j == 1) then
+                    pdzvz = 0.0
+                else if (j <= fs_m) then
+                    pdzvz = idz*sum(fs_dhi(:, j)*vz(i, 2:fs_w + 1))
+                else
+                    pdzvz = idz*pdzvz_stencil
+                end if
+
+                if (i <= 0 .or. i >= nx + 1 .or. j >= nz + 1) then
+                    memory_pdxvx(i, j) = axii(i, j)*pdxvx + bxii(i, j)*memory_pdxvx(i, j)
+                    pdxvx = (pdxvx + memory_pdxvx(i, j))/kxii(i, j)
+                    memory_pdzvz(i, j) = azii(i, j)*pdzvz + bzii(i, j)*memory_pdzvz(i, j)
+                    pdzvz = (pdzvz + memory_pdzvz(i, j))/kzii(i, j)
+                end if
+
+                if (j == 1) then
+                    pdzvz = -c13(i, j)/c33(i, j)*pdxvx
+                    stressxx(i, j) = stressxx(i, j) + dt*(c11(i, j)*pdxvx + c13(i, j)*pdzvz)
+                else
+                    stressxx(i, j) = stressxx(i, j) + dt*(c11(i, j)*pdxvx + c13(i, j)*pdzvz)
+                    stresszz(i, j) = stresszz(i, j) + dt*(c13(i, j)*pdxvx + c33(i, j)*pdzvz)
+                end if
+
+            end do
+        end do
+        !$omp end parallel do
+
+        ! Stress xz
+        !$omp parallel do private(i, j, pdzvx, pdxvz, c55_xz) collapse(2) schedule(auto)
+        do j = 1, nz + pml - 1
+            do i = -pml, nx + pml - 1
+
+                pdxvz = idx*pdxvz_stencil
+                if (j <= fs_m) then
+                    pdzvx = idz*sum(fs_dih(:, j)*vx(i + 1, 1:fs_w))
+                    c55_xz = c55_weighted_xz
+                else
+                    pdzvx = idz*pdzvx_stencil
+                    c55_xz = c55_eff_xz
+                end if
+
+                if (i + 1 <= 1 .or. i + 1 >= nx + 1 .or. j + 1 >= nz + 1) then
+                    memory_pdxvz(i + 1, j + 1) = axhh(i + 1, j + 1)*pdxvz + bxhh(i + 1, j + 1)*memory_pdxvz(i + 1, j + 1)
+                    pdxvz = (pdxvz + memory_pdxvz(i + 1, j + 1))/kxhh(i + 1, j + 1)
+                    memory_pdzvx(i + 1, j + 1) = azhh(i + 1, j + 1)*pdzvx + bzhh(i + 1, j + 1)*memory_pdzvx(i + 1, j + 1)
+                    pdzvx = (pdzvx + memory_pdzvx(i + 1, j + 1))/kzhh(i + 1, j + 1)
+                end if
+
+                stressxz(i + 1, j + 1) = stressxz(i + 1, j + 1) + dt*c55_xz*(pdzvx + pdxvz)
+
+            end do
+        end do
+        !$omp end parallel do
+
+        ! Vx
+        !$omp parallel do private(i, j, pdxxx, pdzxz) collapse(2) schedule(auto)
+        do j = 1, nz + pml
+            do i = -pml, nx + pml - 1
+
+                pdxxx = idx*pdxxx_stencil
+                if (j <= fs_m) then
+                    pdzxz = idz*sum(fs_thi(:, j)*stressxz(i + 1, 2:fs_w + 1))
+                else
+                    pdzxz = idz*pdzxz_stencil
+                end if
+
+                if (i + 1 <= 1 .or. i + 1 >= nx + 1 .or. j >= nz + 1) then
+                    memory_pdxxx(i + 1, j) = axhi(i + 1, j)*pdxxx + bxhi(i + 1, j)*memory_pdxxx(i + 1, j)
+                    pdxxx = (pdxxx + memory_pdxxx(i + 1, j))/kxhi(i + 1, j)
+                    memory_pdzxz(i + 1, j) = azhi(i + 1, j)*pdzxz + bzhi(i + 1, j)*memory_pdzxz(i + 1, j)
+                    pdzxz = (pdzxz + memory_pdzxz(i + 1, j))/kzhi(i + 1, j)
+                end if
+
+                vx(i + 1, j) = vx(i + 1, j) + dt/rho_eff_x*(pdxxx + pdzxz)
+
+            end do
+        end do
+        !$omp end parallel do
+
+        ! Vz
+        !$omp parallel do private(i, j, pdxxz, pdzzz) collapse(2) schedule(auto)
+        do j = 1, nz + pml - 1
+            do i = -pml + 1, nx + pml
+
+                pdxxz = idx*pdxxz_stencil
+                if (j <= fs_m) then
+                    pdzzz = idz*sum(fs_tih(:, j)*stresszz(i, 1:fs_w))
+                else
+                    pdzzz = idz*pdzzz_stencil
+                end if
+
+                if (i <= 0 .or. i >= nx + 1 .or. j + 1 >= nz + 1) then
+                    memory_pdxxz(i, j + 1) = axih(i, j + 1)*pdxxz + bxih(i, j + 1)*memory_pdxxz(i, j + 1)
+                    pdxxz = (pdxxz + memory_pdxxz(i, j + 1))/kxih(i, j + 1)
+                    memory_pdzzz(i, j + 1) = azih(i, j + 1)*pdzzz + bzih(i, j + 1)*memory_pdzzz(i, j + 1)
+                    pdzzz = (pdzzz + memory_pdzzz(i, j + 1))/kzih(i, j + 1)
+                end if
+
+                vz(i, j + 1) = vz(i, j + 1) + dt/rho_weighted_z*(pdxxz + pdzzz)
+
+            end do
+        end do
+        !$omp end parallel do
+
+    end subroutine update_wavefield_free_surface_energy_preserving
+
+    !
     !> Add source
     !
     !> With a free surface, every source comes with its mirror image (see add_source_value_2d). The
@@ -356,6 +499,98 @@ contains
                             -amp*mzz, amp*mzz, .false., yn_free_surface, dz_scaling_i)
                         call add_source_value_2d(stressxz, shx, shz, s%interp_hx, s%interp_hz, &
                             -amp*mxz, amp*mxz, .true., yn_free_surface, dz_scaling_h)
+
+                end select
+
+                end associate
+
+            end if
+        end do
+
+    end subroutine
+
+    !
+    !> Add source with the energy-preserving free surface
+    !
+    !> There is no mirror image. The source is the transpose of the receiver interpolation, divided by the
+    !> mass (force) or the height (moment) of each row, so that source and receiver can be exchanged. On the
+    !> surface row, the moment is replaced by the part P that the free surface admits (see add_source).
+    !
+    subroutine add_source_energy_preserving(t)
+
+        integer, intent(in) :: t
+
+        integer :: k, i, j, irx, irz
+        integer :: nbeg, nend
+        integer :: sgx, sgz, shx, shz
+        real :: amp, polar, mxx, mzz, mxz
+
+        do k = 1, sgmtr%ns
+
+            nbeg = nint(sgmtr%srcr(k)%t0/dt) + 1
+            nend = nbeg + sgmtr%srcr(k)%nt - 1
+
+            sgx = sgmtr%srcr(k)%gx
+            sgz = sgmtr%srcr(k)%gz
+            shx = sgmtr%srcr(k)%hx
+            shz = sgmtr%srcr(k)%hz
+
+            if (t >= nbeg .and. t <= nend) then
+
+                amp = sgmtr%srcr(k)%stf(t - nbeg + 1)*sgmtr%srcr(k)%amp*dt
+
+                associate (s => sgmtr%srcr(k))
+
+                select case (s%mechanism)
+
+                    case ('force')
+                        ! Force vector, added as a force density on a cell of the nominal size dx*dz
+                        polar = s%polar
+                        do irz = -nkw, nkw
+                            do irx = -nkw, nkw
+                                i = shx + irx - 1
+                                j = sgz + irz
+                                vx(i + 1, j) = vx(i + 1, j) + sin(polar)*amp*s%interp_hx(irx)*s%interp_iz(irz) &
+                                    *dz_scaling_i(j)/rho_eff_x
+                                i = sgx + irx
+                                j = shz + irz - 1
+                                vz(i, j + 1) = vz(i, j + 1) + cos(polar)*amp*s%interp_ix(irx)*s%interp_hz(irz) &
+                                    *dz_scaling_h(j + 1)/rho_weighted_z
+                            end do
+                        end do
+
+                    case ('explosion', 'mt')
+                        ! Moment tensor (explosion: identity) added as stress drop
+                        if (s%mechanism == 'explosion') then
+                            mxx = 1.0
+                            mzz = 1.0
+                            mxz = 0.0
+                        else
+                            mxx = s%moment_tensor(1, 1)
+                            mzz = s%moment_tensor(3, 3)
+                            mxz = s%moment_tensor(1, 3)
+                        end if
+                        ! Moment density on a cell of the nominal size dx*dz
+                        amp = amp/(dx*dz)
+                        do irz = -nkw, nkw
+                            do irx = -nkw, nkw
+                                i = sgx + irx
+                                j = sgz + irz
+                                if (j == 1) then
+                                    stressxx(i, 1) = stressxx(i, 1) - amp*(mxx - c13(i, 1)/c33(i, 1)*mzz) &
+                                        *dz_scaling_i(1)*s%interp_ix(irx)*s%interp_iz(irz)
+                                else
+                                    stressxx(i, j) = stressxx(i, j) - amp*mxx*dz_scaling_i(j) &
+                                        *s%interp_ix(irx)*s%interp_iz(irz)
+                                    stresszz(i, j) = stresszz(i, j) - amp*mzz*dz_scaling_i(j) &
+                                        *s%interp_ix(irx)*s%interp_iz(irz)
+                                end if
+                                i = shx + irx
+                                j = shz + irz
+                                stressxz(i, j) = stressxz(i, j) - amp*mxz*dz_scaling_h(j) &
+                                    *s%interp_hx(irx)*s%interp_hz(irz)
+                            end do
+                        end do
 
                 end select
 

@@ -149,7 +149,11 @@ module mod_parameters
     logical :: measure_receiver_depth_from_surface = .false.
     logical :: source_vertical_to_surface = .false.
     logical :: receiver_vertical_to_surface = .false.
+    ! refined-mesh: mirrored fields on a mesh refined near the surface, as in Gao et al. (2026)
+    ! energy-preserving: one-sided stencils in the first rows of the regular mesh
+    character(len=24) :: free_surface_method = 'refined-mesh'
     real :: free_surface_dz_refine = 4.0
+    character(len=24) :: medium_average = 'layered'
     logical :: yn_save_mesh = .false.
 
     !==========================================================================
@@ -473,7 +477,33 @@ contains
         call readpar_logical(file_parameter, 'verbose', verbose, .false.)
 
         call readpar_logical(file_parameter, 'yn_free_surface', yn_free_surface, .false.)
-        call readpar_float(file_parameter, 'free_surface_dz_refine', free_surface_dz_refine, 4.0)
+        call readpar_string(file_parameter, 'free_surface_method', free_surface_method, 'refined-mesh')
+        select case (free_surface_method)
+
+            case ('refined-mesh')
+                call readpar_float(file_parameter, 'free_surface_dz_refine', free_surface_dz_refine, 4.0)
+
+            case ('energy-preserving')
+                ! The stencils of this method belong to the regular mesh
+                call readpar_float(file_parameter, 'free_surface_dz_refine', free_surface_dz_refine, 1.0)
+                if (free_surface_dz_refine /= 1.0) then
+                    if (yn_free_surface .and. rankid == 0) then
+                        call warn(date_time_compact()//' <read_parameter> Warning: free_surface_method = energy-preserving' &
+                            //' needs the regular mesh. Set free_surface_dz_refine = 1. ')
+                    end if
+                    free_surface_dz_refine = 1.0
+                end if
+                call readpar_string(file_parameter, 'medium_average', medium_average, 'layered')
+                call assert(medium_average == 'arithmetic' .or. medium_average == 'layered', &
+                    ' <read_parameter> Error: medium_average must be arithmetic or layered. ')
+
+            case default
+                call assert(.false., ' <read_parameter> Error: Unknown free_surface_method = '//tidy(free_surface_method)//'. ')
+
+        end select
+        if (yn_free_surface .and. which_medium(1:7) == 'elastic' .and. rankid == 0) then
+            call warn(date_time_compact()//' <read_parameter> Free-surface method: '//tidy(free_surface_method))
+        end if
         call readpar_string(file_parameter, 'file_topo', file_topo, '')
         call readpar_string(file_parameter, 'topo_interp', topo_interp, 'cubic')
         call readpar_logical(file_parameter, 'measure_source_depth_from_surface', measure_source_depth_from_surface, .false.)
@@ -662,6 +692,8 @@ contains
         else
             yn_update_source = .false.
         end if
+        call assert(.not. (yn_update_source .and. yn_free_surface .and. free_surface_method == 'energy-preserving'), &
+            ' <read_parameter> Error: MT inversion needs free_surface_method = refined-mesh. ')
 
 #endif
 

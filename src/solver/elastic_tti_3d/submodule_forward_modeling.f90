@@ -248,29 +248,44 @@ contains
                         call alloc_array(snapvy, [1, nx, 1, ny, 1, nz], pad=pml)
                         call alloc_array(snapvz, [1, nx, 1, ny, 1, nz], pad=pml)
 
-                        !$omp parallel do private(i, j, k) collapse(3)
-                        do k = nz1, nz2
-                            do j = ny1, ny2
-                                do i = nx1, nx2
-                                    snapvx(i, j, k) = &
-                                        0.5*sum(vx_hxiyiz(i:i + 1, j, k)) &
-                                        + 0.5*sum(vx_ixhyiz(i, j:j + 1, k)) &
-                                        + 0.5*sum(vx_ixiyhz(i, j, k:k + 1)) &
-                                        + 0.125*sum(vx_hxhyhz(i:i + 1, j:j + 1, k:k + 1))
-                                    snapvy(i, j, k) = &
-                                        0.5*sum(vy_hxiyiz(i:i + 1, j, k)) &
-                                        + 0.5*sum(vy_ixhyiz(i, j:j + 1, k)) &
-                                        + 0.5*sum(vy_ixiyhz(i, j, k:k + 1)) &
-                                        + 0.125*sum(vy_hxhyhz(i:i + 1, j:j + 1, k:k + 1))
-                                    snapvz(i, j, k) = &
-                                        0.5*sum(vz_hxiyiz(i:i + 1, j, k)) &
-                                        + 0.5*sum(vz_ixhyiz(i, j:j + 1, k)) &
-                                        + 0.5*sum(vz_ixiyhz(i, j, k:k + 1)) &
-                                        + 0.125*sum(vz_hxhyhz(i:i + 1, j:j + 1, k:k + 1))
+                        if (yn_energy_preserving) then
+                            ! The half-integer rows are not midway between the integer rows near the surface
+                            !$omp parallel do private(i, j, k) collapse(3)
+                            do k = nz1, nz2
+                                do j = ny1, ny2
+                                    do i = nx1, nx2
+                                        snapvx(i, j, k) = sum(vx_hxiyiz(i:i + 1, j, k)) + sum(vx_ixhyiz(i, j:j + 1, k))
+                                        snapvy(i, j, k) = sum(vy_hxiyiz(i:i + 1, j, k)) + sum(vy_ixhyiz(i, j:j + 1, k))
+                                        snapvz(i, j, k) = sum(vz_hxiyiz(i:i + 1, j, k)) + sum(vz_ixhyiz(i, j:j + 1, k))
+                                    end do
                                 end do
                             end do
-                        end do
-                        !$omp end parallel do
+                            !$omp end parallel do
+                        else
+                            !$omp parallel do private(i, j, k) collapse(3)
+                            do k = nz1, nz2
+                                do j = ny1, ny2
+                                    do i = nx1, nx2
+                                        snapvx(i, j, k) = &
+                                            0.5*sum(vx_hxiyiz(i:i + 1, j, k)) &
+                                            + 0.5*sum(vx_ixhyiz(i, j:j + 1, k)) &
+                                            + 0.5*sum(vx_ixiyhz(i, j, k:k + 1)) &
+                                            + 0.125*sum(vx_hxhyhz(i:i + 1, j:j + 1, k:k + 1))
+                                        snapvy(i, j, k) = &
+                                            0.5*sum(vy_hxiyiz(i:i + 1, j, k)) &
+                                            + 0.5*sum(vy_ixhyiz(i, j:j + 1, k)) &
+                                            + 0.5*sum(vy_ixiyhz(i, j, k:k + 1)) &
+                                            + 0.125*sum(vy_hxhyhz(i:i + 1, j:j + 1, k:k + 1))
+                                        snapvz(i, j, k) = &
+                                            0.5*sum(vz_hxiyiz(i:i + 1, j, k)) &
+                                            + 0.5*sum(vz_ixhyiz(i, j:j + 1, k)) &
+                                            + 0.5*sum(vz_ixiyhz(i, j, k:k + 1)) &
+                                            + 0.125*sum(vz_hxhyhz(i:i + 1, j:j + 1, k:k + 1))
+                                    end do
+                                end do
+                            end do
+                            !$omp end parallel do
+                        end if
 
                         call reduce_array_group(snapvx)
                         call reduce_array_group(snapvy)
@@ -423,91 +438,180 @@ contains
 
             ! Wavefield update
             if (yn_free_surface) then
-                call update_wavefield_free_surface(dt, &
-                    stressxx_ixiyiz, stressyy_ixiyiz, stresszz_ixiyiz, &
-                    stressxy_ixiyiz, stressxz_ixiyiz, stressyz_ixiyiz, &
-                    memory_pdxvx_ixiyiz, &
-                    memory_pdxvy_ixiyiz, &
-                    memory_pdxvz_ixiyiz, &
-                    memory_pdyvx_ixiyiz, &
-                    memory_pdyvy_ixiyiz, &
-                    memory_pdyvz_ixiyiz, &
-                    memory_pdzvx_ixiyiz, &
-                    memory_pdzvy_ixiyiz, &
-                    memory_pdzvz_ixiyiz, &
-                    stressxx_hxhyiz, stressyy_hxhyiz, stresszz_hxhyiz, &
-                    stressxy_hxhyiz, stressxz_hxhyiz, stressyz_hxhyiz, &
-                    memory_pdxvx_hxhyiz, &
-                    memory_pdxvy_hxhyiz, &
-                    memory_pdxvz_hxhyiz, &
-                    memory_pdyvx_hxhyiz, &
-                    memory_pdyvy_hxhyiz, &
-                    memory_pdyvz_hxhyiz, &
-                    memory_pdzvx_hxhyiz, &
-                    memory_pdzvy_hxhyiz, &
-                    memory_pdzvz_hxhyiz, &
-                    stressxx_hxiyhz, stressyy_hxiyhz, stresszz_hxiyhz, &
-                    stressxy_hxiyhz, stressxz_hxiyhz, stressyz_hxiyhz, &
-                    memory_pdxvx_hxiyhz, &
-                    memory_pdxvy_hxiyhz, &
-                    memory_pdxvz_hxiyhz, &
-                    memory_pdyvx_hxiyhz, &
-                    memory_pdyvy_hxiyhz, &
-                    memory_pdyvz_hxiyhz, &
-                    memory_pdzvx_hxiyhz, &
-                    memory_pdzvy_hxiyhz, &
-                    memory_pdzvz_hxiyhz, &
-                    stressxx_ixhyhz, stressyy_ixhyhz, stresszz_ixhyhz, &
-                    stressxy_ixhyhz, stressxz_ixhyhz, stressyz_ixhyhz, &
-                    memory_pdxvx_ixhyhz, &
-                    memory_pdxvy_ixhyhz, &
-                    memory_pdxvz_ixhyhz, &
-                    memory_pdyvx_ixhyhz, &
-                    memory_pdyvy_ixhyhz, &
-                    memory_pdyvz_ixhyhz, &
-                    memory_pdzvx_ixhyhz, &
-                    memory_pdzvy_ixhyhz, &
-                    memory_pdzvz_ixhyhz, &
-                    vx_hxiyiz, vy_hxiyiz, vz_hxiyiz, &
-                    memory_pdxxx_hxiyiz, &
-                    memory_pdxxy_hxiyiz, &
-                    memory_pdxxz_hxiyiz, &
-                    memory_pdyxy_hxiyiz, &
-                    memory_pdyyy_hxiyiz, &
-                    memory_pdyyz_hxiyiz, &
-                    memory_pdzxx_hxiyiz, memory_pdzxy_hxiyiz, memory_pdzxz_hxiyiz, &
-                    memory_pdzyy_hxiyiz, memory_pdzyz_hxiyiz, &
-                    memory_pdzzz_hxiyiz, &
-                    vx_ixhyiz, vy_ixhyiz, vz_ixhyiz, &
-                    memory_pdxxx_ixhyiz, &
-                    memory_pdxxy_ixhyiz, &
-                    memory_pdxxz_ixhyiz, &
-                    memory_pdyxy_ixhyiz, &
-                    memory_pdyyy_ixhyiz, &
-                    memory_pdyyz_ixhyiz, &
-                    memory_pdzxx_ixhyiz, memory_pdzxy_ixhyiz, memory_pdzxz_ixhyiz, &
-                    memory_pdzyy_ixhyiz, memory_pdzyz_ixhyiz, &
-                    memory_pdzzz_ixhyiz, &
-                    vx_ixiyhz, vy_ixiyhz, vz_ixiyhz, &
-                    memory_pdxxx_ixiyhz, &
-                    memory_pdxxy_ixiyhz, &
-                    memory_pdxxz_ixiyhz, &
-                    memory_pdyxy_ixiyhz, &
-                    memory_pdyyy_ixiyhz, &
-                    memory_pdyyz_ixiyhz, &
-                    memory_pdzxx_ixiyhz, memory_pdzxy_ixiyhz, memory_pdzxz_ixiyhz, &
-                    memory_pdzyy_ixiyhz, memory_pdzyz_ixiyhz, &
-                    memory_pdzzz_ixiyhz, &
-                    vx_hxhyhz, vy_hxhyhz, vz_hxhyhz, &
-                    memory_pdxxx_hxhyhz, &
-                    memory_pdxxy_hxhyhz, &
-                    memory_pdxxz_hxhyhz, &
-                    memory_pdyxy_hxhyhz, &
-                    memory_pdyyy_hxhyhz, &
-                    memory_pdyyz_hxhyhz, &
-                    memory_pdzxx_hxhyhz, memory_pdzxy_hxhyhz, memory_pdzxz_hxhyhz, &
-                    memory_pdzyy_hxhyhz, memory_pdzyz_hxhyhz, &
-                    memory_pdzzz_hxhyhz)
+                select case (this%free_surface_method)
+                    case ('energy-preserving')
+                        call update_wavefield_free_surface_energy_preserving(dt, &
+                            stressxx_ixiyiz, stressyy_ixiyiz, stresszz_ixiyiz, &
+                            stressxy_ixiyiz, stressxz_ixiyiz, stressyz_ixiyiz, &
+                            memory_pdxvx_ixiyiz, &
+                            memory_pdxvy_ixiyiz, &
+                            memory_pdxvz_ixiyiz, &
+                            memory_pdyvx_ixiyiz, &
+                            memory_pdyvy_ixiyiz, &
+                            memory_pdyvz_ixiyiz, &
+                            memory_pdzvx_ixiyiz, &
+                            memory_pdzvy_ixiyiz, &
+                            memory_pdzvz_ixiyiz, &
+                            stressxx_hxhyiz, stressyy_hxhyiz, stresszz_hxhyiz, &
+                            stressxy_hxhyiz, stressxz_hxhyiz, stressyz_hxhyiz, &
+                            memory_pdxvx_hxhyiz, &
+                            memory_pdxvy_hxhyiz, &
+                            memory_pdxvz_hxhyiz, &
+                            memory_pdyvx_hxhyiz, &
+                            memory_pdyvy_hxhyiz, &
+                            memory_pdyvz_hxhyiz, &
+                            memory_pdzvx_hxhyiz, &
+                            memory_pdzvy_hxhyiz, &
+                            memory_pdzvz_hxhyiz, &
+                            stressxx_hxiyhz, stressyy_hxiyhz, stresszz_hxiyhz, &
+                            stressxy_hxiyhz, stressxz_hxiyhz, stressyz_hxiyhz, &
+                            memory_pdxvx_hxiyhz, &
+                            memory_pdxvy_hxiyhz, &
+                            memory_pdxvz_hxiyhz, &
+                            memory_pdyvx_hxiyhz, &
+                            memory_pdyvy_hxiyhz, &
+                            memory_pdyvz_hxiyhz, &
+                            memory_pdzvx_hxiyhz, &
+                            memory_pdzvy_hxiyhz, &
+                            memory_pdzvz_hxiyhz, &
+                            stressxx_ixhyhz, stressyy_ixhyhz, stresszz_ixhyhz, &
+                            stressxy_ixhyhz, stressxz_ixhyhz, stressyz_ixhyhz, &
+                            memory_pdxvx_ixhyhz, &
+                            memory_pdxvy_ixhyhz, &
+                            memory_pdxvz_ixhyhz, &
+                            memory_pdyvx_ixhyhz, &
+                            memory_pdyvy_ixhyhz, &
+                            memory_pdyvz_ixhyhz, &
+                            memory_pdzvx_ixhyhz, &
+                            memory_pdzvy_ixhyhz, &
+                            memory_pdzvz_ixhyhz, &
+                            vx_hxiyiz, vy_hxiyiz, vz_hxiyiz, &
+                            memory_pdxxx_hxiyiz, &
+                            memory_pdxxy_hxiyiz, &
+                            memory_pdxxz_hxiyiz, &
+                            memory_pdyxy_hxiyiz, &
+                            memory_pdyyy_hxiyiz, &
+                            memory_pdyyz_hxiyiz, &
+                            memory_pdzxz_hxiyiz, &
+                            memory_pdzyz_hxiyiz, &
+                            memory_pdzzz_hxiyiz, &
+                            vx_ixhyiz, vy_ixhyiz, vz_ixhyiz, &
+                            memory_pdxxx_ixhyiz, &
+                            memory_pdxxy_ixhyiz, &
+                            memory_pdxxz_ixhyiz, &
+                            memory_pdyxy_ixhyiz, &
+                            memory_pdyyy_ixhyiz, &
+                            memory_pdyyz_ixhyiz, &
+                            memory_pdzxz_ixhyiz, &
+                            memory_pdzyz_ixhyiz, &
+                            memory_pdzzz_ixhyiz, &
+                            vx_ixiyhz, vy_ixiyhz, vz_ixiyhz, &
+                            memory_pdxxx_ixiyhz, &
+                            memory_pdxxy_ixiyhz, &
+                            memory_pdxxz_ixiyhz, &
+                            memory_pdyxy_ixiyhz, &
+                            memory_pdyyy_ixiyhz, &
+                            memory_pdyyz_ixiyhz, &
+                            memory_pdzxz_ixiyhz, &
+                            memory_pdzyz_ixiyhz, &
+                            memory_pdzzz_ixiyhz, &
+                            vx_hxhyhz, vy_hxhyhz, vz_hxhyhz, &
+                            memory_pdxxx_hxhyhz, &
+                            memory_pdxxy_hxhyhz, &
+                            memory_pdxxz_hxhyhz, &
+                            memory_pdyxy_hxhyhz, &
+                            memory_pdyyy_hxhyhz, &
+                            memory_pdyyz_hxhyhz, &
+                            memory_pdzxz_hxhyhz, &
+                            memory_pdzyz_hxhyhz, &
+                            memory_pdzzz_hxhyhz)
+                    case ('refined-mesh')
+                        call update_wavefield_free_surface(dt, &
+                            stressxx_ixiyiz, stressyy_ixiyiz, stresszz_ixiyiz, &
+                            stressxy_ixiyiz, stressxz_ixiyiz, stressyz_ixiyiz, &
+                            memory_pdxvx_ixiyiz, &
+                            memory_pdxvy_ixiyiz, &
+                            memory_pdxvz_ixiyiz, &
+                            memory_pdyvx_ixiyiz, &
+                            memory_pdyvy_ixiyiz, &
+                            memory_pdyvz_ixiyiz, &
+                            memory_pdzvx_ixiyiz, &
+                            memory_pdzvy_ixiyiz, &
+                            memory_pdzvz_ixiyiz, &
+                            stressxx_hxhyiz, stressyy_hxhyiz, stresszz_hxhyiz, &
+                            stressxy_hxhyiz, stressxz_hxhyiz, stressyz_hxhyiz, &
+                            memory_pdxvx_hxhyiz, &
+                            memory_pdxvy_hxhyiz, &
+                            memory_pdxvz_hxhyiz, &
+                            memory_pdyvx_hxhyiz, &
+                            memory_pdyvy_hxhyiz, &
+                            memory_pdyvz_hxhyiz, &
+                            memory_pdzvx_hxhyiz, &
+                            memory_pdzvy_hxhyiz, &
+                            memory_pdzvz_hxhyiz, &
+                            stressxx_hxiyhz, stressyy_hxiyhz, stresszz_hxiyhz, &
+                            stressxy_hxiyhz, stressxz_hxiyhz, stressyz_hxiyhz, &
+                            memory_pdxvx_hxiyhz, &
+                            memory_pdxvy_hxiyhz, &
+                            memory_pdxvz_hxiyhz, &
+                            memory_pdyvx_hxiyhz, &
+                            memory_pdyvy_hxiyhz, &
+                            memory_pdyvz_hxiyhz, &
+                            memory_pdzvx_hxiyhz, &
+                            memory_pdzvy_hxiyhz, &
+                            memory_pdzvz_hxiyhz, &
+                            stressxx_ixhyhz, stressyy_ixhyhz, stresszz_ixhyhz, &
+                            stressxy_ixhyhz, stressxz_ixhyhz, stressyz_ixhyhz, &
+                            memory_pdxvx_ixhyhz, &
+                            memory_pdxvy_ixhyhz, &
+                            memory_pdxvz_ixhyhz, &
+                            memory_pdyvx_ixhyhz, &
+                            memory_pdyvy_ixhyhz, &
+                            memory_pdyvz_ixhyhz, &
+                            memory_pdzvx_ixhyhz, &
+                            memory_pdzvy_ixhyhz, &
+                            memory_pdzvz_ixhyhz, &
+                            vx_hxiyiz, vy_hxiyiz, vz_hxiyiz, &
+                            memory_pdxxx_hxiyiz, &
+                            memory_pdxxy_hxiyiz, &
+                            memory_pdxxz_hxiyiz, &
+                            memory_pdyxy_hxiyiz, &
+                            memory_pdyyy_hxiyiz, &
+                            memory_pdyyz_hxiyiz, &
+                            memory_pdzxx_hxiyiz, memory_pdzxy_hxiyiz, memory_pdzxz_hxiyiz, &
+                            memory_pdzyy_hxiyiz, memory_pdzyz_hxiyiz, &
+                            memory_pdzzz_hxiyiz, &
+                            vx_ixhyiz, vy_ixhyiz, vz_ixhyiz, &
+                            memory_pdxxx_ixhyiz, &
+                            memory_pdxxy_ixhyiz, &
+                            memory_pdxxz_ixhyiz, &
+                            memory_pdyxy_ixhyiz, &
+                            memory_pdyyy_ixhyiz, &
+                            memory_pdyyz_ixhyiz, &
+                            memory_pdzxx_ixhyiz, memory_pdzxy_ixhyiz, memory_pdzxz_ixhyiz, &
+                            memory_pdzyy_ixhyiz, memory_pdzyz_ixhyiz, &
+                            memory_pdzzz_ixhyiz, &
+                            vx_ixiyhz, vy_ixiyhz, vz_ixiyhz, &
+                            memory_pdxxx_ixiyhz, &
+                            memory_pdxxy_ixiyhz, &
+                            memory_pdxxz_ixiyhz, &
+                            memory_pdyxy_ixiyhz, &
+                            memory_pdyyy_ixiyhz, &
+                            memory_pdyyz_ixiyhz, &
+                            memory_pdzxx_ixiyhz, memory_pdzxy_ixiyhz, memory_pdzxz_ixiyhz, &
+                            memory_pdzyy_ixiyhz, memory_pdzyz_ixiyhz, &
+                            memory_pdzzz_ixiyhz, &
+                            vx_hxhyhz, vy_hxhyhz, vz_hxhyhz, &
+                            memory_pdxxx_hxhyhz, &
+                            memory_pdxxy_hxhyhz, &
+                            memory_pdxxz_hxhyhz, &
+                            memory_pdyxy_hxhyhz, &
+                            memory_pdyyy_hxhyhz, &
+                            memory_pdyyz_hxhyhz, &
+                            memory_pdzxx_hxhyhz, memory_pdzxy_hxhyhz, memory_pdzxz_hxhyhz, &
+                            memory_pdzyy_hxhyhz, memory_pdzyz_hxhyhz, &
+                            memory_pdzzz_hxhyhz)
+                end select
             else
                 call update_wavefield(dt, &
                     stressxx_ixiyiz, stressyy_ixiyiz, stresszz_ixiyiz, &
@@ -597,7 +701,11 @@ contains
             end if
 
             ! Source term
-            call add_source(t)
+            if (yn_energy_preserving) then
+                call add_source_energy_preserving(t)
+            else
+                call add_source(t)
+            end if
 
             if (verbose .and. (mod(t, max(nint(nt/10.0), 1)) == 0 .or. t == 1 .or. t == nt)) then
 

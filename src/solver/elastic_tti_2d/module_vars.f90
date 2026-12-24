@@ -25,6 +25,7 @@ module elastic_tti_2d_vars
     use mod_utility, only: check_dt_f0
     use mod_source_receiver, only: nkw, add_source_value_2d, source_value_2d
     use mod_anisotropy, only: thomsen_to_cij, alkhalifah_tsvankin_to_cij, min_max_phase_velocity_2d
+    use mod_free_surface
 
     use elastic_tti_2d
 
@@ -123,6 +124,19 @@ module elastic_tti_2d_vars
 
     logical :: yn_reconstruct = .false.
     logical :: yn_free_surface = .false.
+    ! Energy-preserving free surface: the first rows have their own stencils (module_free_surface.f90), and
+    ! the average of q at the half-integer row j + 1 is (1 - wz_h(j))*q(jz_h(j)) + wz_h(j)*q(jz_h(j) + 1). The average
+    ! of the half-integer rows at the integer row j is (1 - wz_i(j))*q(j) + wz_i(j)*q(j + 1)
+    logical :: yn_energy_preserving = .false.
+    integer, allocatable, dimension(:) :: jz_h
+    real, allocatable, dimension(:) :: wz_h, wz_i
+    ! Stiffness at the half-integer rows and columns
+    real, allocatable, dimension(:, :) :: c11_h, c13_h, c15_h, c33_h, c35_h, c55_h
+    ! Metric dz/deta at the integer and half-integer columns, and 1 - eta/eta_max at the rows
+    real, allocatable, dimension(:) :: zeta_i, zeta_h, seta_i, seta_h
+    ! Stresses times dz/deta, and the tractions (tx, tz) on the surfaces eta = const
+    real, allocatable, dimension(:, :) :: qxx_ixiz, qxz_ixiz, tx_ixiz, tz_ixiz
+    real, allocatable, dimension(:, :) :: qxx_hxhz, qxz_hxhz, tx_hxhz, tz_hxhz
     type(source_receiver_geometry) :: sgmtr
 
     integer :: cc_step_interval
@@ -222,6 +236,10 @@ contains
         r(2) = ubound(v, dim=1)
         r(3) = lbound(v, dim=2)
         r(4) = ubound(v, dim=2)
+        ! The wavefields of the energy-preserving method are zero above the surface
+        if (yn_energy_preserving) then
+            r(3) = max(r(3), 1)
+        end if
 
         zz = regspace(rr(3) - 1.0, 1.0, rr(4) - 1.0)*this%dz
 
@@ -249,6 +267,78 @@ contains
     end subroutine
 
     !
+    !> Stiffness at the half-integer rows and columns from the four surrounding integer nodes
+    !
+    !> 'layered': arithmetic average in x, then the equivalent medium of two horizontal layers (Schoenberg and
+    !> Muir, 1989). With the normal part N = (zz, xz) and the tangential part T = (xx) of the stiffness,
+    !>     Cnn = <Cnn^-1>^-1,  Ctn = <Ctn Cnn^-1> Cnn,  Ctt = <Ctt - Ctn Cnn^-1 Cnt> + <Ctn Cnn^-1> Cnn <Cnn^-1 Cnt>,
+    !> where <> is the average over the layers. The result is positive definite, so that the discrete energy
+    !> stays positive. A harmonic average of the single c_ij does not have this property.
+    !
+    subroutine average_medium(layered)
+
+        logical, intent(in) :: layered
+
+        integer :: i, j, k, l
+        real :: w(2), a(6, 2), r(2, 2), s(2, 2), g(2), m(2), q
+
+        call alloc_array(c11_h, [-pml, nx + pml, 1, nz + pml])
+        call alloc_array(c13_h, [-pml, nx + pml, 1, nz + pml])
+        call alloc_array(c15_h, [-pml, nx + pml, 1, nz + pml])
+        call alloc_array(c33_h, [-pml, nx + pml, 1, nz + pml])
+        call alloc_array(c35_h, [-pml, nx + pml, 1, nz + pml])
+        call alloc_array(c55_h, [-pml, nx + pml, 1, nz + pml])
+
+        !$omp parallel do private(i, j, k, l, w, a, r, s, g, m, q) collapse(2)
+        do j = 1, nz + pml - 1
+            do i = -pml, nx + pml - 1
+
+                w = [1.0 - wz_h(j), wz_h(j)]
+                do k = 1, 2
+                    l = jz_h(j) + k - 1
+                    a(:, k) = 0.5*[sum(c11(i:i + 1, l)), sum(c13(i:i + 1, l)), sum(c15(i:i + 1, l)), &
+                        sum(c33(i:i + 1, l)), sum(c35(i:i + 1, l)), sum(c55(i:i + 1, l))]
+                end do
+
+                if (.not. layered .or. w(1) == 1.0 .or. all(a(:, 1) == a(:, 2))) then
+                    a(:, 1) = w(1)*a(:, 1) + w(2)*a(:, 2)
+                    c11_h(i + 1, j + 1) = a(1, 1)
+                    c13_h(i + 1, j + 1) = a(2, 1)
+                    c15_h(i + 1, j + 1) = a(3, 1)
+                    c33_h(i + 1, j + 1) = a(4, 1)
+                    c35_h(i + 1, j + 1) = a(5, 1)
+                    c55_h(i + 1, j + 1) = a(6, 1)
+                    cycle
+                end if
+
+                s = 0.0
+                m = 0.0
+                q = 0.0
+                do k = 1, 2
+                    ! A fluid has no shear stiffness; the tiny value avoids a division by zero and leaves the
+                    ! average without shear stiffness as well
+                    r = inv(reshape([a(4, k), a(5, k), a(5, k), max(a(6, k), fs_fluid*a(4, k))], [2, 2]))
+                    g = matmul(a(2:3, k), r)
+                    s = s + w(k)*r
+                    m = m + w(k)*g
+                    q = q + w(k)*(a(1, k) - dot_product(g, a(2:3, k)))
+                end do
+                r = inv(s)
+                g = matmul(m, r)
+                c33_h(i + 1, j + 1) = r(1, 1)
+                c35_h(i + 1, j + 1) = r(1, 2)
+                c55_h(i + 1, j + 1) = r(2, 2)
+                c13_h(i + 1, j + 1) = g(1)
+                c15_h(i + 1, j + 1) = g(2)
+                c11_h(i + 1, j + 1) = q + dot_product(g, m)
+
+            end do
+        end do
+        !$omp end parallel do
+
+    end subroutine average_medium
+
+    !
     !> Prepare modeling-related arrays and parameters
     !
     subroutine prepare_modeling(this)
@@ -261,7 +351,7 @@ contains
         real :: tmpmin, tmpmax
         real, allocatable, dimension(:, :) :: mdispersion, mstability, topo
         real, allocatable, dimension(:) :: stp, rtp
-        real :: dz0
+        real :: dz0, rdz
         integer :: nbeg, nend
 
         nx = this%nx
@@ -357,8 +447,9 @@ contains
         call pad_array(c55, [pml + 1, pml + 1, pml + 1, pml + 1])
         call pad_array(rho, [pml + 1, pml + 1, pml + 1, pml + 1])
 
-        ! Refine near-surface mesh along z when doing free-surface modeling
+        ! Set the near-surface mesh along z when doing free-surface modeling
         yn_free_surface = this%free_surface
+        yn_energy_preserving = yn_free_surface .and. this%free_surface_method == 'energy-preserving'
         if (yn_free_surface) then
 
             ! =================================================================
@@ -406,57 +497,92 @@ contains
             depth_max = (this%nz - 1)*this%dz - topo_max
             eta_max = depth_max
 
-            ! Check stability of mesh
-            if (any((topo_i + depth_max)/eta_max < max(1.0, abs(slopex_i)))) then
-                eta_max = 0.975*minval((topo_i + depth_max)/max(1.0, abs(slopex_i)))
-                call warn(date_time_compact()//' Set eta_max = '//num2str(eta_max, '(es)')//' to ensure stability. ')
-            end if
+            select case (this%free_surface_method)
 
-            dz = eta_max/(nz - 1)
+                case ('energy-preserving')
 
-            ! Approximate Rayleigh wavelength at the free surface
-            rayleigh_wavelength = sqrt(mean(c55(:, 1)/rho(:, 1)))/minval(this%gmtr%srcr(:)%f0)
-            refine_nz = ceiling(0.5*rayleigh_wavelength/dz)
+                    ! The physical mesh does not depend on eta_max. With the depth of the bottom below the highest
+                    ! point of the surface, dz is the vertical spacing there
+                    eta_max = topo_max + depth_max
+                    dz = eta_max/(nz - 1)
 
-            ! Compute integer grid point positions
-            ! Initial dz = dz/dz_refine, and it gradually increases after refine_nz, by 2.5% per grid
-            ! 5% can cause very weak artificial reflections, while 1% is just too costly.
-            rr = this%free_surface_dz_refine
-            dz_max = min(this%dz_max*eta_max/(depth_max + topo_max), dz/rr)
+                    ! Regular mesh with one extra row and adapted depths of the first rows below the surface
+                    nz = this%nz + fs_extra
+                    call fs_set_rows(nz, pml + 1, eta_zz_i, eta_zz_h)
+                    call fs_set_average(nz, pml + 1, eta_zz_i, eta_zz_h, jz_h, wz_h, wz_i)
+                    eta_zz_i = eta_zz_i*dz
+                    eta_zz_h = eta_zz_h*dz
 
-            ! First compute a standard depth varying 1D mesh
-            eta_zz_i = regspace(0.0, dz_max, (refine_nz - 1)*dz)
-            l = size(eta_zz_i)
-            do while (eta_zz_i(l) < eta_max)
-                dz_max = min(dz_max*1.025, this%dz_max*eta_max/(depth_max + topo_max))
-                eta_zz_i = [eta_zz_i, eta_zz_i(l) + dz_max]
-                l = l + 1
-            end do
+                    ! Row heights. The stencils of the first rows contain their own spacing, so that
+                    ! eta_dz_scaling is only used by the point sources
+                    call alloc_array(eta_dz_i, [1, nz], pad=pml + 1)
+                    call alloc_array(eta_dz_h, [1, nz], pad=pml + 1)
+                    eta_dz_i = dz
+                    eta_dz_h = dz
+                    eta_dz_i(1:fs_m) = fs_hi*dz
+                    eta_dz_h(2:fs_m + 1) = fs_hh*dz
 
-            ! New nz is the length of eta_zz_i
-            nz = size(eta_zz_i)
+                    ! Metric of the mapping z = -topo + eta*(topo + depth_max)/eta_max
+                    call alloc_array(zeta_i, [-pml, nx + pml + 1], source=(topo_i + depth_max)/eta_max)
+                    call alloc_array(zeta_h, [-pml, nx + pml + 1], source=(topo_h + depth_max)/eta_max)
+                    call alloc_array(seta_i, [-pml, nz + pml + 1], source=max(0.0, 1.0 - eta_zz_i/eta_max))
+                    call alloc_array(seta_h, [-pml, nz + pml + 1], source=max(0.0, 1.0 - eta_zz_h/eta_max))
 
-            ! Half integer grid points are interpolated
-            eta_zz_h = zeros(nz)
-            eta_zz_h(1) = -0.5*dz/rr
-            do i = 1, nz - 1
-                eta_zz_h(i + 1) = 0.5*(eta_zz_i(i) + eta_zz_i(i + 1))
-            end do
+                case ('refined-mesh')
 
-            call pad_array(eta_zz_i, [pml + 1, pml + 1])
-            call pad_array(eta_zz_h, [pml + 1, pml + 1])
+                    ! Check stability of mesh
+                    if (any((topo_i + depth_max)/eta_max < max(1.0, abs(slopex_i)))) then
+                        eta_max = 0.975*minval((topo_i + depth_max)/max(1.0, abs(slopex_i)))
+                        call warn(date_time_compact()//' Set eta_max = '//num2str(eta_max, '(es)')//' to ensure stability. ')
+                    end if
 
-            ! Note that after extension, max(eta_zz_i) may >, =, or < eta_max
-            ! To map the irregular wavefield to the regular mesh, the
-            do i = 1, pml + 1
-                eta_zz_i(1 - i) = eta_zz_i(1) - i*dz/rr
-                eta_zz_i(nz + i) = eta_zz_i(nz) + i*dz_max
-                eta_zz_h(1 - i) = eta_zz_h(1) - i*dz/rr
-                eta_zz_h(nz + i) = eta_zz_h(nz) + i*dz_max
-            end do
+                    dz = eta_max/(nz - 1)
 
-            call alloc_array(eta_dz_i, [1, nz], pad=pml + 1, source=deriv(eta_zz_i, method='center'))
-            call alloc_array(eta_dz_h, [1, nz], pad=pml + 1, source=deriv(eta_zz_h, method='center'))
+                    ! Approximate Rayleigh wavelength at the free surface
+                    rayleigh_wavelength = sqrt(mean(c55(:, 1)/rho(:, 1)))/minval(this%gmtr%srcr(:)%f0)
+                    refine_nz = ceiling(0.5*rayleigh_wavelength/dz)
+
+                    ! Compute integer grid point positions
+                    ! Initial dz = dz/dz_refine, and it gradually increases after refine_nz, by 2.5% per grid
+                    ! 5% can cause very weak artificial reflections, while 1% is just too costly.
+                    rr = this%free_surface_dz_refine
+                    dz_max = min(this%dz_max*eta_max/(depth_max + topo_max), dz/rr)
+
+                    ! First compute a standard depth varying 1D mesh
+                    eta_zz_i = regspace(0.0, dz_max, (refine_nz - 1)*dz)
+                    l = size(eta_zz_i)
+                    do while (eta_zz_i(l) < eta_max)
+                        dz_max = min(dz_max*1.025, this%dz_max*eta_max/(depth_max + topo_max))
+                        eta_zz_i = [eta_zz_i, eta_zz_i(l) + dz_max]
+                        l = l + 1
+                    end do
+
+                    ! New nz is the length of eta_zz_i
+                    nz = size(eta_zz_i)
+
+                    ! Half integer grid points are interpolated
+                    eta_zz_h = zeros(nz)
+                    eta_zz_h(1) = -0.5*dz/rr
+                    do i = 1, nz - 1
+                        eta_zz_h(i + 1) = 0.5*(eta_zz_i(i) + eta_zz_i(i + 1))
+                    end do
+
+                    call pad_array(eta_zz_i, [pml + 1, pml + 1])
+                    call pad_array(eta_zz_h, [pml + 1, pml + 1])
+
+                    ! Note that after extension, max(eta_zz_i) may >, =, or < eta_max
+                    ! To map the irregular wavefield to the regular mesh, the
+                    do i = 1, pml + 1
+                        eta_zz_i(1 - i) = eta_zz_i(1) - i*dz/rr
+                        eta_zz_i(nz + i) = eta_zz_i(nz) + i*dz_max
+                        eta_zz_h(1 - i) = eta_zz_h(1) - i*dz/rr
+                        eta_zz_h(nz + i) = eta_zz_h(nz) + i*dz_max
+                    end do
+
+                    call alloc_array(eta_dz_i, [1, nz], pad=pml + 1, source=deriv(eta_zz_i, method='center'))
+                    call alloc_array(eta_dz_h, [1, nz], pad=pml + 1, source=deriv(eta_zz_h, method='center'))
+
+            end select
 
             call alloc_array(eta_dz_scaling_i, [1, nz], pad=pml + 1, source=dz/eta_dz_i)
             call alloc_array(eta_dz_scaling_h, [1, nz], pad=pml + 1, source=dz/eta_dz_h)
@@ -499,6 +625,15 @@ contains
             end do
             !$omp end parallel do
 
+            if (yn_energy_preserving) then
+                ! The half-integer rows are not midway between the integer rows near the surface
+                !$omp parallel do private(j)
+                do j = -pml, nx + pml + 1
+                    zz_h(j, 2:nz) = -topo_i(j) + eta_zz_h(2:nz)*(topo_i(j) + depth_max)/eta_max
+                end do
+                !$omp end parallel do
+            end if
+
             ! Depth varying grid size
             call alloc_array(dz_i, [1, nx, 1, nz], pad=pml + 1, source=deriv(zz_i, method='center', dim=2))
             call alloc_array(dz_h, [1, nx, 1, nz], pad=pml + 1, source=deriv(zz_h, method='center', dim=2))
@@ -514,8 +649,14 @@ contains
             call map_regular_to_irregular(rho, this, [-pml, nx + pml + 1, -pml, nz + pml + 1])
 
             call warn(date_time_compact()//' Original nz = '//num2str(this%nz)//', adjusted nz = '//num2str(nz))
-            call warn(date_time_compact()//' min(dz) = '//num2str(min(minval(dz_i), minval(dz_h)), '(es)') &
-                //', max(dz) = '//num2str(max(maxval(dz_i), maxval(dz_h)), '(es)'))
+            if (yn_energy_preserving) then
+                call average_medium(this%medium_average == 'layered')
+                call warn(date_time_compact()//' min(dz) = '//num2str(dz*minval(zeta_i), '(es)') &
+                    //', max(dz) = '//num2str(dz*maxval(zeta_i), '(es)'))
+            else
+                call warn(date_time_compact()//' min(dz) = '//num2str(min(minval(dz_i), minval(dz_h)), '(es)') &
+                    //', max(dz) = '//num2str(max(maxval(dz_i), maxval(dz_h)), '(es)'))
+            end if
 
             ! Clip virtual mesh to make sure it does not exceed eta_max
             eta_zz_i = clip(eta_zz_i, -pml*dz, eta_max)
@@ -542,7 +683,7 @@ contains
             mdispersion = float_huge
             mstability = float_huge
 
-            !$omp parallel do private(i, j, minv, maxv, dz0) collapse(2)
+            !$omp parallel do private(i, j, minv, maxv, dz0, rdz) collapse(2)
             do j = 1, nz + pml + 1
                 do i = -pml + 1, nx + pml
 
@@ -556,6 +697,16 @@ contains
                             call min_max_phase_velocity_2d(c11(i, j), c13(i, j), c15(i, j), c33(i, j), c35(i, j), c55(i, j), &
                                 rho(i, j), 36, maxv, minv)
                     end select
+
+                    if (yn_energy_preserving) then
+                        ! dz*zeta_i is the physical spacing. The largest wavenumber of the stencils in the first
+                        ! rows is fs_sigma times that of the others
+                        rdz = merge(fs_sigma, 1.0, j <= fs_m)/(dz*zeta_i(i))
+                        dz0 = sqrt((1.0/dx + seta_i(j)*abs(slopex_i(i))*rdz)**2 + rdz**2)
+                        mstability(i, j) = 1.0/(temp*maxv*dz0)
+                        mdispersion(i, j) = minv/7.0/max(dx, dz*zeta_i(i))
+                        cycle
+                    end if
 
                     ! The slope reduces the stable dt whether the surface ascends or descends; dz_i is the physical spacing
                     dz0 = sqrt((1.0/dx + max(0.0, eta_max - eta_zz_i(j))/eta_max*abs(slopex_i(i))/dz_i(i, j))**2 &
@@ -682,10 +833,17 @@ contains
                 sgmtr%dz_h(i, 1, :) = eta_dz_h
             end do
             !$omp end parallel do
+            if (yn_energy_preserving) then
+                sgmtr%dz_i = dz
+                sgmtr%dz_h = dz
+            end if
 
         end if
 
         call sgmtr%prepare_geometry
+        if (yn_energy_preserving) then
+            call fs_set_source_receiver(sgmtr, dz, eta_zz_i, eta_zz_h)
+        end if
 
         ! Prepare source wavelet
         sgmtr%dt = dt
@@ -792,6 +950,17 @@ contains
         call alloc_array(stresszz_hxhz, [nx1, nx2, nz1, nz2], pad=fdhalf)
         call alloc_array(stressxz_ixiz, [nx1, nx2, nz1, nz2], pad=fdhalf)
         call alloc_array(stressxz_hxhz, [nx1, nx2, nz1, nz2], pad=fdhalf)
+
+        if (yn_energy_preserving) then
+            call alloc_array(qxx_ixiz, [nx1, nx2, nz1, nz2], pad=fdhalf)
+            call alloc_array(qxz_ixiz, [nx1, nx2, nz1, nz2], pad=fdhalf)
+            call alloc_array(tx_ixiz, [nx1, nx2, nz1, nz2], pad=fdhalf)
+            call alloc_array(tz_ixiz, [nx1, nx2, nz1, nz2], pad=fdhalf)
+            call alloc_array(qxx_hxhz, [nx1, nx2, nz1, nz2], pad=fdhalf)
+            call alloc_array(qxz_hxhz, [nx1, nx2, nz1, nz2], pad=fdhalf)
+            call alloc_array(tx_hxhz, [nx1, nx2, nz1, nz2], pad=fdhalf)
+            call alloc_array(tz_hxhz, [nx1, nx2, nz1, nz2], pad=fdhalf)
+        end if
 
         if (yn_free_surface) then
 

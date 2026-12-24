@@ -1,5 +1,5 @@
 !
-! © 2025. Triad National Security, LLC. All rights reserved.
+! © 2025-2026. Triad National Security, LLC. All rights reserved.
 !
 ! This program was produced under U.S. Government contract 89233218CNA000001
 ! for Los Alamos National Laboratory (LANL), which is operated by
@@ -47,6 +47,24 @@
 + coef87*(w(i, j, k + 7) - w(i, j, k - 6)) \
 + coef88*(w(i, j, k + 8) - w(i, j, k - 7)))
 
+#define pdxzw_stencil(z, w, i, j, k) (coef81*(z(i + 1, j)*w(i + 1, j, k) - z(i, j)*w(i, j, k)) \
++ coef82*(z(i + 2, j)*w(i + 2, j, k) - z(i - 1, j)*w(i - 1, j, k)) \
++ coef83*(z(i + 3, j)*w(i + 3, j, k) - z(i - 2, j)*w(i - 2, j, k)) \
++ coef84*(z(i + 4, j)*w(i + 4, j, k) - z(i - 3, j)*w(i - 3, j, k)) \
++ coef85*(z(i + 5, j)*w(i + 5, j, k) - z(i - 4, j)*w(i - 4, j, k)) \
++ coef86*(z(i + 6, j)*w(i + 6, j, k) - z(i - 5, j)*w(i - 5, j, k)) \
++ coef87*(z(i + 7, j)*w(i + 7, j, k) - z(i - 6, j)*w(i - 6, j, k)) \
++ coef88*(z(i + 8, j)*w(i + 8, j, k) - z(i - 7, j)*w(i - 7, j, k)))
+
+#define pdyzw_stencil(z, w, i, j, k) (coef81*(z(i, j + 1)*w(i, j + 1, k) - z(i, j)*w(i, j, k)) \
++ coef82*(z(i, j + 2)*w(i, j + 2, k) - z(i, j - 1)*w(i, j - 1, k)) \
++ coef83*(z(i, j + 3)*w(i, j + 3, k) - z(i, j - 2)*w(i, j - 2, k)) \
++ coef84*(z(i, j + 4)*w(i, j + 4, k) - z(i, j - 3)*w(i, j - 3, k)) \
++ coef85*(z(i, j + 5)*w(i, j + 5, k) - z(i, j - 4)*w(i, j - 4, k)) \
++ coef86*(z(i, j + 6)*w(i, j + 6, k) - z(i, j - 5)*w(i, j - 5, k)) \
++ coef87*(z(i, j + 7)*w(i, j + 7, k) - z(i, j - 6)*w(i, j - 6, k)) \
++ coef88*(z(i, j + 8)*w(i, j + 8, k) - z(i, j - 7)*w(i, j - 7, k)))
+
 #endif
 
 ! L = 7
@@ -76,6 +94,22 @@
 + coef76*(w(i, j, k + 6) - w(i, j, k - 5)) \
 + coef77*(w(i, j, k + 7) - w(i, j, k - 6)))
 
+#define pdxzw_stencil(z, w, i, j, k) (coef71*(z(i + 1, j)*w(i + 1, j, k) - z(i, j)*w(i, j, k)) \
++ coef72*(z(i + 2, j)*w(i + 2, j, k) - z(i - 1, j)*w(i - 1, j, k)) \
++ coef73*(z(i + 3, j)*w(i + 3, j, k) - z(i - 2, j)*w(i - 2, j, k)) \
++ coef74*(z(i + 4, j)*w(i + 4, j, k) - z(i - 3, j)*w(i - 3, j, k)) \
++ coef75*(z(i + 5, j)*w(i + 5, j, k) - z(i - 4, j)*w(i - 4, j, k)) \
++ coef76*(z(i + 6, j)*w(i + 6, j, k) - z(i - 5, j)*w(i - 5, j, k)) \
++ coef77*(z(i + 7, j)*w(i + 7, j, k) - z(i - 6, j)*w(i - 6, j, k)))
+
+#define pdyzw_stencil(z, w, i, j, k) (coef71*(z(i, j + 1)*w(i, j + 1, k) - z(i, j)*w(i, j, k)) \
++ coef72*(z(i, j + 2)*w(i, j + 2, k) - z(i, j - 1)*w(i, j - 1, k)) \
++ coef73*(z(i, j + 3)*w(i, j + 3, k) - z(i, j - 2)*w(i, j - 2, k)) \
++ coef74*(z(i, j + 4)*w(i, j + 4, k) - z(i, j - 3)*w(i, j - 3, k)) \
++ coef75*(z(i, j + 5)*w(i, j + 5, k) - z(i, j - 4)*w(i, j - 4, k)) \
++ coef76*(z(i, j + 6)*w(i, j + 6, k) - z(i, j - 5)*w(i, j - 5, k)) \
++ coef77*(z(i, j + 7)*w(i, j + 7, k) - z(i, j - 6)*w(i, j - 6, k)))
+
 #endif
 
 ! L = 6
@@ -102,6 +136,20 @@
 + coef65*(w(i, j, k + 5) - w(i, j, k - 4)) \
 + coef66*(w(i, j, k + 6) - w(i, j, k - 5)))
 
+#define pdxzw_stencil(z, w, i, j, k) (coef61*(z(i + 1, j)*w(i + 1, j, k) - z(i, j)*w(i, j, k)) \
++ coef62*(z(i + 2, j)*w(i + 2, j, k) - z(i - 1, j)*w(i - 1, j, k)) \
++ coef63*(z(i + 3, j)*w(i + 3, j, k) - z(i - 2, j)*w(i - 2, j, k)) \
++ coef64*(z(i + 4, j)*w(i + 4, j, k) - z(i - 3, j)*w(i - 3, j, k)) \
++ coef65*(z(i + 5, j)*w(i + 5, j, k) - z(i - 4, j)*w(i - 4, j, k)) \
++ coef66*(z(i + 6, j)*w(i + 6, j, k) - z(i - 5, j)*w(i - 5, j, k)))
+
+#define pdyzw_stencil(z, w, i, j, k) (coef61*(z(i, j + 1)*w(i, j + 1, k) - z(i, j)*w(i, j, k)) \
++ coef62*(z(i, j + 2)*w(i, j + 2, k) - z(i, j - 1)*w(i, j - 1, k)) \
++ coef63*(z(i, j + 3)*w(i, j + 3, k) - z(i, j - 2)*w(i, j - 2, k)) \
++ coef64*(z(i, j + 4)*w(i, j + 4, k) - z(i, j - 3)*w(i, j - 3, k)) \
++ coef65*(z(i, j + 5)*w(i, j + 5, k) - z(i, j - 4)*w(i, j - 4, k)) \
++ coef66*(z(i, j + 6)*w(i, j + 6, k) - z(i, j - 5)*w(i, j - 5, k)))
+
 #endif
 
 ! L = 5
@@ -125,6 +173,18 @@
 + coef54*(w(i, j, k + 4) - w(i, j, k - 3)) \
 + coef55*(w(i, j, k + 5) - w(i, j, k - 4)))
 
+#define pdxzw_stencil(z, w, i, j, k) (coef51*(z(i + 1, j)*w(i + 1, j, k) - z(i, j)*w(i, j, k)) \
++ coef52*(z(i + 2, j)*w(i + 2, j, k) - z(i - 1, j)*w(i - 1, j, k)) \
++ coef53*(z(i + 3, j)*w(i + 3, j, k) - z(i - 2, j)*w(i - 2, j, k)) \
++ coef54*(z(i + 4, j)*w(i + 4, j, k) - z(i - 3, j)*w(i - 3, j, k)) \
++ coef55*(z(i + 5, j)*w(i + 5, j, k) - z(i - 4, j)*w(i - 4, j, k)))
+
+#define pdyzw_stencil(z, w, i, j, k) (coef51*(z(i, j + 1)*w(i, j + 1, k) - z(i, j)*w(i, j, k)) \
++ coef52*(z(i, j + 2)*w(i, j + 2, k) - z(i, j - 1)*w(i, j - 1, k)) \
++ coef53*(z(i, j + 3)*w(i, j + 3, k) - z(i, j - 2)*w(i, j - 2, k)) \
++ coef54*(z(i, j + 4)*w(i, j + 4, k) - z(i, j - 3)*w(i, j - 3, k)) \
++ coef55*(z(i, j + 5)*w(i, j + 5, k) - z(i, j - 4)*w(i, j - 4, k)))
+
 #endif
 
 ! L = 4
@@ -145,6 +205,16 @@
 + coef43*(w(i, j, k + 3) - w(i, j, k - 2)) \
 + coef44*(w(i, j, k + 4) - w(i, j, k - 3)))
 
+#define pdxzw_stencil(z, w, i, j, k) (coef41*(z(i + 1, j)*w(i + 1, j, k) - z(i, j)*w(i, j, k)) \
++ coef42*(z(i + 2, j)*w(i + 2, j, k) - z(i - 1, j)*w(i - 1, j, k)) \
++ coef43*(z(i + 3, j)*w(i + 3, j, k) - z(i - 2, j)*w(i - 2, j, k)) \
++ coef44*(z(i + 4, j)*w(i + 4, j, k) - z(i - 3, j)*w(i - 3, j, k)))
+
+#define pdyzw_stencil(z, w, i, j, k) (coef41*(z(i, j + 1)*w(i, j + 1, k) - z(i, j)*w(i, j, k)) \
++ coef42*(z(i, j + 2)*w(i, j + 2, k) - z(i, j - 1)*w(i, j - 1, k)) \
++ coef43*(z(i, j + 3)*w(i, j + 3, k) - z(i, j - 2)*w(i, j - 2, k)) \
++ coef44*(z(i, j + 4)*w(i, j + 4, k) - z(i, j - 3)*w(i, j - 3, k)))
+
 #endif
 
 ! L = 3
@@ -162,6 +232,14 @@
 + coef32*(w(i, j, k + 2) - w(i, j, k - 1)) \
 + coef33*(w(i, j, k + 3) - w(i, j, k - 2)))
 
+#define pdxzw_stencil(z, w, i, j, k) (coef31*(z(i + 1, j)*w(i + 1, j, k) - z(i, j)*w(i, j, k)) \
++ coef32*(z(i + 2, j)*w(i + 2, j, k) - z(i - 1, j)*w(i - 1, j, k)) \
++ coef33*(z(i + 3, j)*w(i + 3, j, k) - z(i - 2, j)*w(i - 2, j, k)))
+
+#define pdyzw_stencil(z, w, i, j, k) (coef31*(z(i, j + 1)*w(i, j + 1, k) - z(i, j)*w(i, j, k)) \
++ coef32*(z(i, j + 2)*w(i, j + 2, k) - z(i, j - 1)*w(i, j - 1, k)) \
++ coef33*(z(i, j + 3)*w(i, j + 3, k) - z(i, j - 2)*w(i, j - 2, k)))
+
 #endif
 
 ! L = 2
@@ -176,6 +254,12 @@
 #define pdzw_stencil(w, i, j, k) (coef21*(w(i, j, k + 1) - w(i, j, k)) \
 + coef22*(w(i, j, k + 2) - w(i, j, k - 1)))
 
+#define pdxzw_stencil(z, w, i, j, k) (coef21*(z(i + 1, j)*w(i + 1, j, k) - z(i, j)*w(i, j, k)) \
++ coef22*(z(i + 2, j)*w(i + 2, j, k) - z(i - 1, j)*w(i - 1, j, k)))
+
+#define pdyzw_stencil(z, w, i, j, k) (coef21*(z(i, j + 1)*w(i, j + 1, k) - z(i, j)*w(i, j, k)) \
++ coef22*(z(i, j + 2)*w(i, j + 2, k) - z(i, j - 1)*w(i, j - 1, k)))
+
 #endif
 
 ! L = 1
@@ -186,5 +270,9 @@
 #define pdyw_stencil(w, i, j, k) (w(i, j + 1, k) - w(i, j, k))
 
 #define pdzw_stencil(w, i, j, k) (w(i, j, k + 1) - w(i, j, k))
+
+#define pdxzw_stencil(z, w, i, j, k) (z(i + 1, j)*w(i + 1, j, k) - z(i, j)*w(i, j, k))
+
+#define pdyzw_stencil(z, w, i, j, k) (z(i, j + 1)*w(i, j + 1, k) - z(i, j)*w(i, j, k))
 
 #endif

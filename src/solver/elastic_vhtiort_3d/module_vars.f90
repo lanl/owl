@@ -26,6 +26,7 @@ module elastic_vhtiort_3d_vars
     use mod_utility, only: check_dt_f0
     use mod_source_receiver, only: nkw, add_source_value_3d, source_value_3d
     use mod_anisotropy, only: thomsen_to_cij, alkhalifah_tsvankin_to_cij
+    use mod_free_surface
 
     use elastic_vhtiort_3d
 
@@ -107,6 +108,12 @@ module elastic_vhtiort_3d_vars
 
     logical :: yn_reconstruct = .false.
     logical :: yn_free_surface = .false.
+    ! Energy-preserving free surface: the first rows have their own stencils (module_free_surface.f90), and
+    ! the average of q at the half-integer row k + 1 is (1 - wz_h(k))*q(jz_h(k)) + wz_h(k)*q(jz_h(k) + 1). The average
+    ! of the half-integer rows at the integer row k is (1 - wz_i(k))*q(k) + wz_i(k)*q(k + 1)
+    logical :: yn_energy_preserving = .false.
+    integer, allocatable, dimension(:) :: jz_h
+    real, allocatable, dimension(:) :: wz_h, wz_i
     type(source_receiver_geometry) :: sgmtr
 
     integer :: cc_step_interval
@@ -203,6 +210,10 @@ contains
         r(4) = ubound(v, dim=2)
         r(5) = lbound(v, dim=3)
         r(6) = ubound(v, dim=3)
+        ! The wavefields of the energy-preserving method are zero above the surface
+        if (yn_energy_preserving) then
+            r(5) = max(r(5), 1)
+        end if
 
         zz = regspace(rr(5) - 1.0, 1.0, rr(6) - 1.0)*this%dz
 
@@ -211,6 +222,34 @@ contains
         do j = max(r(3), rr(3)), min(r(4), rr(4))
             do i = max(r(1), rr(1)), min(r(2), rr(2))
                 m(i, j, :) = ginterp(zz_i(r(5):r(6)), v(i, j, r(5):r(6)), zz, 'cubic')
+            end do
+        end do
+        !$omp end parallel do
+
+        v = m
+
+    end subroutine
+
+    !
+    !> Map a field on the half-integer rows to the original regular mesh; v(:, :, k) holds the row k + 1.
+    !> With the energy-preserving free surface, these rows are not midway between the integer rows near the surface
+    !
+    subroutine map_half_rows_to_regular(v, this)
+
+        real, allocatable, dimension(:, :, :), intent(inout) :: v
+        type(wave_solver_elastic_vhtiort_3d), intent(in) :: this
+
+        real, allocatable, dimension(:, :, :) :: m
+        real, allocatable, dimension(:) :: zz
+        integer :: i, j
+
+        zz = regspace(0.0, 1.0, this%nz - 1.0)*this%dz
+
+        call alloc_array(m, [1, this%nx, 1, this%ny, 1, this%nz])
+        !$omp parallel do private(i, j) collapse(2)
+        do j = 1, this%ny
+            do i = 1, this%nx
+                m(i, j, :) = ginterp(zz_h(2:nz + 1), v(i, j, 1:nz), zz, 'cubic')
             end do
         end do
         !$omp end parallel do
@@ -417,59 +456,86 @@ contains
         call pad_array(c66, [pml + 1, pml + 1, pml + 1, pml + 1, pml + 1, pml + 1])
         call pad_array(rho, [pml + 1, pml + 1, pml + 1, pml + 1, pml + 1, pml + 1])
 
-        ! Refine near-surface mesh along z when doing free-surface modeling
+        ! Set the near-surface mesh along z when doing free-surface modeling
         yn_free_surface = this%free_surface
+        yn_energy_preserving = yn_free_surface .and. this%free_surface_method == 'energy-preserving'
         if (yn_free_surface) then
 
-            ! Approximate Rayleigh wavelength at the free surface
-            rayleigh_wavelength = sqrt(max(mean(c44(:, :, 1)/rho(:, :, 1)), &
-                mean(c55(:, :, 1)/rho(:, :, 1)), &
-                mean(c66(:, :, 1)/rho(:, :, 1))))/minval(this%gmtr%srcr(:)%f0)
-            refine_nz = ceiling(0.5*rayleigh_wavelength/dz)
+            select case (this%free_surface_method)
 
-            ! Compute integer grid point positions
-            ! Initial dz = dz/dz_refine, and it gradually increases after refine_nz, by 2.5% per grid
-            ! 5% can cause very weak artificial reflections, while 1% is just too costly.
-            rr = this%free_surface_dz_refine
-            dz_max = dz/rr
-            zz_i = regspace(0.0, dz_max, (refine_nz - 1)*dz)
-            l = size(zz_i)
-            do while (zz_i(l) < (this%nz - 1)*dz)
-                dz_max = min(dz_max*1.025, this%dz_max)
-                zz_i = [zz_i, zz_i(l) + dz_max]
-                l = l + 1
-            end do
+                case ('energy-preserving')
 
-            ! New nz is the length of zz_i
-            nz = size(zz_i)
+                    ! Regular mesh with one extra row and adapted depths of the first rows below the surface
+                    nz = this%nz + fs_extra
+                    call fs_set_rows(nz, pml + 1, zz_i, zz_h)
+                    call fs_set_average(nz, pml + 1, zz_i, zz_h, jz_h, wz_h, wz_i)
+                    zz_i = zz_i*dz
+                    zz_h = zz_h*dz
 
-            ! Half integer grid points are interpolated
-            zz_h = zeros(nz)
-            zz_h(1) = -0.5*dz/rr
-            do i = 1, nz - 1
-                zz_h(i + 1) = 0.5*(zz_i(i) + zz_i(i + 1))
-            end do
+                    ! Row heights. The stencils of the first rows contain their own spacing, so that
+                    ! dz_scaling is only used by the point sources
+                    call alloc_array(dz_i, [-pml, nz + pml + 1])
+                    call alloc_array(dz_h, [-pml, nz + pml + 1])
+                    dz_i = dz
+                    dz_h = dz
+                    dz_i(1:fs_m) = fs_hi*dz
+                    dz_h(2:fs_m + 1) = fs_hh*dz
+                    call alloc_array(dz_scaling_i, [-pml, nz + pml + 1], source=dz/dz_i)
+                    call alloc_array(dz_scaling_h, [-pml, nz + pml + 1], source=dz/dz_h)
 
-            ! Depth varying grid size
-            dz_i = deriv(zz_i, method='center')
-            dz_scaling_i = dz/dz_i
+                case ('refined-mesh')
 
-            dz_h = deriv(zz_h, method='center')
-            dz_scaling_h = dz/dz_h
+                    ! Approximate Rayleigh wavelength at the free surface
+                    rayleigh_wavelength = sqrt(max(mean(c44(:, :, 1)/rho(:, :, 1)), &
+                        mean(c55(:, :, 1)/rho(:, :, 1)), &
+                        mean(c66(:, :, 1)/rho(:, :, 1))))/minval(this%gmtr%srcr(:)%f0)
+                    refine_nz = ceiling(0.5*rayleigh_wavelength/dz)
 
-            call pad_array(dz_i, [pml + 1, pml + 1])
-            call pad_array(dz_h, [pml + 1, pml + 1])
-            call pad_array(dz_scaling_i, [pml + 1, pml + 1])
-            call pad_array(dz_scaling_h, [pml + 1, pml + 1])
-            call pad_array(zz_i, [pml + 1, pml + 1])
-            call pad_array(zz_h, [pml + 1, pml + 1])
+                    ! Compute integer grid point positions
+                    ! Initial dz = dz/dz_refine, and it gradually increases after refine_nz, by 2.5% per grid
+                    ! 5% can cause very weak artificial reflections, while 1% is just too costly.
+                    rr = this%free_surface_dz_refine
+                    dz_max = dz/rr
+                    zz_i = regspace(0.0, dz_max, (refine_nz - 1)*dz)
+                    l = size(zz_i)
+                    do while (zz_i(l) < (this%nz - 1)*dz)
+                        dz_max = min(dz_max*1.025, this%dz_max)
+                        zz_i = [zz_i, zz_i(l) + dz_max]
+                        l = l + 1
+                    end do
 
-            do i = 1, pml + 1
-                zz_i(1 - i) = zz_i(1) - i*dz/rr
-                zz_i(nz + i) = zz_i(nz) + i*dz_max
-                zz_h(1 - i) = zz_h(1) - i*dz/rr
-                zz_h(nz + i) = zz_h(nz) + i*dz_max
-            end do
+                    ! New nz is the length of zz_i
+                    nz = size(zz_i)
+
+                    ! Half integer grid points are interpolated
+                    zz_h = zeros(nz)
+                    zz_h(1) = -0.5*dz/rr
+                    do i = 1, nz - 1
+                        zz_h(i + 1) = 0.5*(zz_i(i) + zz_i(i + 1))
+                    end do
+
+                    ! Depth varying grid size
+                    dz_i = deriv(zz_i, method='center')
+                    dz_scaling_i = dz/dz_i
+
+                    dz_h = deriv(zz_h, method='center')
+                    dz_scaling_h = dz/dz_h
+
+                    call pad_array(dz_i, [pml + 1, pml + 1])
+                    call pad_array(dz_h, [pml + 1, pml + 1])
+                    call pad_array(dz_scaling_i, [pml + 1, pml + 1])
+                    call pad_array(dz_scaling_h, [pml + 1, pml + 1])
+                    call pad_array(zz_i, [pml + 1, pml + 1])
+                    call pad_array(zz_h, [pml + 1, pml + 1])
+
+                    do i = 1, pml + 1
+                        zz_i(1 - i) = zz_i(1) - i*dz/rr
+                        zz_i(nz + i) = zz_i(nz) + i*dz_max
+                        zz_h(1 - i) = zz_h(1) - i*dz/rr
+                        zz_h(nz + i) = zz_h(nz) + i*dz_max
+                    end do
+
+            end select
 
             ! Interpolate medium parameter models
             call map_regular_to_irregular(c11, this, [-pml, nx + pml + 1, -pml, ny + pml + 1, -pml, nz + pml + 1])
@@ -485,8 +551,10 @@ contains
 
             if (rankid_group == 0) then
                 call warn(date_time_compact()//' Original nz = '//num2str(this%nz)//', adjusted nz = '//num2str(nz))
-                call warn(date_time_compact()//' min(dz) = '//num2str(min(minval(dz_i), minval(dz_h)), '(es)') &
-                    //', max(dz) = '//num2str(max(maxval(dz_i), maxval(dz_h)), '(es)'))
+                if (.not. yn_energy_preserving) then
+                    call warn(date_time_compact()//' min(dz) = '//num2str(min(minval(dz_i), minval(dz_h)), '(es)') &
+                        //', max(dz) = '//num2str(max(maxval(dz_i), maxval(dz_h)), '(es)'))
+                end if
             end if
 
         end if
@@ -498,7 +566,7 @@ contains
         tmax = this%tmax
         temp = sum(abs(fdcoefs))
 
-        if (yn_free_surface) then
+        if (yn_free_surface .and. .not. yn_energy_preserving) then
             ! For depth-varying mesh, the stability & dispersion criteria vary in space as well
 
             mdispersion = zeros(nx, ny, nz)
@@ -536,6 +604,13 @@ contains
 
             dtstable = 1.0/(temp*maxv*sqrt(1.0/dx**2 + 1.0/dy**2 + 1.0/dz**2))
             f0clean = minv/max(dx, dy, dz)/7.0
+
+            if (yn_energy_preserving) then
+                ! The largest wavenumber of the stencils in the first rows is fs_sigma times that of the others
+                maxv = max(maxval(sqrt(c11(:, :, 1:fs_m)/rho(:, :, 1:fs_m))), maxval(sqrt(c22(:, :, 1:fs_m)/rho(:, :, 1:fs_m))), &
+                    maxval(sqrt(c33(:, :, 1:fs_m)/rho(:, :, 1:fs_m))))
+                dtstable = min(dtstable, 1.0/(temp*maxv*sqrt(1.0/dx**2 + 1.0/dy**2 + (fs_sigma/dz)**2)))
+            end if
 
         end if
 
@@ -575,6 +650,12 @@ contains
             nz1 = nz1 - pml
             nz2 = nz2 - pml
 
+        end if
+        if (yn_energy_preserving) then
+            ! The stencils of the first fs_m rows read the rows 1, ..., fs_w + 1, which must lie in one block
+            call assert(nz1 > fs_w + 1 .or. (nz1 == 1 .and. nz2 > fs_w), &
+                ' <prepare_modeling> Error: The energy-preserving free surface needs at least '//num2str(fs_w + 1) &
+                //' rows in the first MPI block in z. Reduce rankz or increase nz. ')
         end if
         nx1_interior = max(1, nx1)
         nx2_interior = min(nx2, nx)
@@ -645,6 +726,10 @@ contains
             sgmtr%z_h(1, 1, :) = zz_h
             sgmtr%dz_i(1, 1, :) = dz_i
             sgmtr%dz_h(1, 1, :) = dz_h
+            if (yn_energy_preserving) then
+                sgmtr%dz_i = dz
+                sgmtr%dz_h = dz
+            end if
 
             ! A source cannot be above the free surface; one given above it is placed on it
             where (sgmtr%srcr(:)%z < 0.0)
@@ -654,6 +739,9 @@ contains
         end if
 
         call sgmtr%prepare_geometry
+        if (yn_energy_preserving) then
+            call fs_set_source_receiver(sgmtr, dz, zz_i, zz_h)
+        end if
 
         sgmtr%dt = dt
         sgmtr%nt = nt

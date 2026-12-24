@@ -33,6 +33,11 @@ submodule(elastic_tti_2d) elastic_tti_2d_fwi_gradient
 #include '../../lib/macro_thomsen_2d.f90'
 #include '../../lib/macro_alkhalifah_tsvankin_2d.f90'
 
+    ! Near the energy-preserving free surface, the integer row j is not midway between the half-integer rows j and
+    ! j + 1. These terms correct the average of the two rows, also averaged in the directions given in the name
+#define correct_rows_x(w) (0.5*(wz_i(j) - 0.5)*sum(w(i:i + 1, j + 1) - w(i:i + 1, j)))
+#define correct_rows(w) ((wz_i(j) - 0.5)*(w(i, j + 1) - w(i, j)))
+
 contains
 
     module subroutine compute_adjoint(this)
@@ -43,6 +48,7 @@ contains
         type(grid2) :: grd
         integer :: i, j, t
         real :: amp1, amp2, col
+        logical :: yn_image
 
         call prepare_modeling(this)
         call compute_cfspml_damping_coef
@@ -164,29 +170,54 @@ contains
 
                 ! -------------- Forward wavefield reconstruction -----------------------
                 if (yn_free_surface) then
-                    call update_wavefield_free_surface(-dt, &
-                        stressxx_ixiz, stresszz_ixiz, stressxz_ixiz, &
-                        stressxx_hxhz, stresszz_hxhz, stressxz_hxhz, &
-                        vx_ixhz, vz_ixhz, &
-                        vx_hxiz, vz_hxiz, &
-                        memory_pdxvx_hxhz, &
-                        memory_pdxvz_hxhz, &
-                        memory_pdxvx_ixiz, &
-                        memory_pdxvz_ixiz, &
-                        memory_pdxxx_hxiz, &
-                        memory_pdxxz_hxiz, &
-                        memory_pdxxx_ixhz, &
-                        memory_pdxxz_ixhz, &
-                        memory_pdzvx_hxhz, &
-                        memory_pdzvz_hxhz, &
-                        memory_pdzvx_ixiz, &
-                        memory_pdzvz_ixiz, &
-                        memory_pdzxx_hxiz, &
-                        memory_pdzxz_hxiz, &
-                        memory_pdzzz_hxiz, &
-                        memory_pdzxx_ixhz, &
-                        memory_pdzxz_ixhz, &
-                        memory_pdzzz_ixhz)
+                    select case (this%free_surface_method)
+                        case ('energy-preserving')
+                            call update_wavefield_free_surface_energy_preserving(-dt, &
+                                stressxx_ixiz, stresszz_ixiz, stressxz_ixiz, &
+                                stressxx_hxhz, stresszz_hxhz, stressxz_hxhz, &
+                                vx_ixhz, vz_ixhz, &
+                                vx_hxiz, vz_hxiz, &
+                                memory_pdxvx_hxhz, &
+                                memory_pdxvz_hxhz, &
+                                memory_pdxvx_ixiz, &
+                                memory_pdxvz_ixiz, &
+                                memory_pdxxx_hxiz, &
+                                memory_pdxxz_hxiz, &
+                                memory_pdxxx_ixhz, &
+                                memory_pdxxz_ixhz, &
+                                memory_pdzvx_hxhz, &
+                                memory_pdzvz_hxhz, &
+                                memory_pdzvx_ixiz, &
+                                memory_pdzvz_ixiz, &
+                                memory_pdzxz_hxiz, &
+                                memory_pdzzz_hxiz, &
+                                memory_pdzxz_ixhz, &
+                                memory_pdzzz_ixhz)
+                        case ('refined-mesh')
+                            call update_wavefield_free_surface(-dt, &
+                                stressxx_ixiz, stresszz_ixiz, stressxz_ixiz, &
+                                stressxx_hxhz, stresszz_hxhz, stressxz_hxhz, &
+                                vx_ixhz, vz_ixhz, &
+                                vx_hxiz, vz_hxiz, &
+                                memory_pdxvx_hxhz, &
+                                memory_pdxvz_hxhz, &
+                                memory_pdxvx_ixiz, &
+                                memory_pdxvz_ixiz, &
+                                memory_pdxxx_hxiz, &
+                                memory_pdxxz_hxiz, &
+                                memory_pdxxx_ixhz, &
+                                memory_pdxxz_ixhz, &
+                                memory_pdzvx_hxhz, &
+                                memory_pdzvz_hxhz, &
+                                memory_pdzvx_ixiz, &
+                                memory_pdzvz_ixiz, &
+                                memory_pdzxx_hxiz, &
+                                memory_pdzxz_hxiz, &
+                                memory_pdzzz_hxiz, &
+                                memory_pdzxx_ixhz, &
+                                memory_pdzxz_ixhz, &
+                                memory_pdzzz_ixhz)
+                    end select
                 else
                     call update_wavefield(-dt, &
                         stressxx_ixiz, stresszz_ixiz, stressxz_ixiz, &
@@ -228,14 +259,26 @@ contains
                             call alloc_array(snapvx, [1, nx, 1, nz], pad=pml)
                             call alloc_array(snapvz, [1, nx, 1, nz], pad=pml)
 
-                            !$omp parallel do private(i, j) collapse(2)
-                            do j = -pml + 1, nz + pml
-                                do i = -pml + 1, nx + pml
-                                    snapvx(i, j) = 0.5*(0.5*sum(vx_hxiz(i:i + 1, j)) + 0.5*sum(vx_ixhz(i, j:j + 1)))
-                                    snapvz(i, j) = 0.5*(0.5*sum(vz_hxiz(i:i + 1, j)) + 0.5*sum(vz_ixhz(i, j:j + 1)))
+                            if (yn_energy_preserving) then
+                                ! As in the forward snapshots
+                                !$omp parallel do private(i, j) collapse(2)
+                                do j = 1, nz + pml
+                                    do i = -pml + 1, nx + pml
+                                        snapvx(i, j) = 0.5*sum(vx_hxiz(i:i + 1, j))
+                                        snapvz(i, j) = 0.5*sum(vz_hxiz(i:i + 1, j))
+                                    end do
                                 end do
-                            end do
-                            !$omp end parallel do
+                                !$omp end parallel do
+                            else
+                                !$omp parallel do private(i, j) collapse(2)
+                                do j = -pml + 1, nz + pml
+                                    do i = -pml + 1, nx + pml
+                                        snapvx(i, j) = 0.5*(0.5*sum(vx_hxiz(i:i + 1, j)) + 0.5*sum(vx_ixhz(i, j:j + 1)))
+                                        snapvz(i, j) = 0.5*(0.5*sum(vz_hxiz(i:i + 1, j)) + 0.5*sum(vz_ixhz(i, j:j + 1)))
+                                    end do
+                                end do
+                                !$omp end parallel do
+                            end if
 
 #ifdef _use_hdf5_io_
                             call output_snapshot_curvilinear_hdf5(tidy(dir_working)//'/shot_' &
@@ -337,29 +380,54 @@ contains
 
             ! -------------- Adjoint wavefield reverse-time propagation -----------------------
             if (yn_free_surface) then
-                call update_wavefield_free_surface(-dt, &
-                    stressxxr_ixiz, stresszzr_ixiz, stressxzr_ixiz, &
-                    stressxxr_hxhz, stresszzr_hxhz, stressxzr_hxhz, &
-                    vxr_ixhz, vzr_ixhz, &
-                    vxr_hxiz, vzr_hxiz, &
-                    memory_pdxvxr_hxhz, &
-                    memory_pdxvzr_hxhz, &
-                    memory_pdxvxr_ixiz, &
-                    memory_pdxvzr_ixiz, &
-                    memory_pdxxxr_hxiz, &
-                    memory_pdxxzr_hxiz, &
-                    memory_pdxxxr_ixhz, &
-                    memory_pdxxzr_ixhz, &
-                    memory_pdzvxr_hxhz, &
-                    memory_pdzvzr_hxhz, &
-                    memory_pdzvxr_ixiz, &
-                    memory_pdzvzr_ixiz, &
-                    memory_pdzxxr_hxiz, &
-                    memory_pdzxzr_hxiz, &
-                    memory_pdzzzr_hxiz, &
-                    memory_pdzxxr_ixhz, &
-                    memory_pdzxzr_ixhz, &
-                    memory_pdzzzr_ixhz)
+                select case (this%free_surface_method)
+                    case ('energy-preserving')
+                        call update_wavefield_free_surface_energy_preserving(-dt, &
+                            stressxxr_ixiz, stresszzr_ixiz, stressxzr_ixiz, &
+                            stressxxr_hxhz, stresszzr_hxhz, stressxzr_hxhz, &
+                            vxr_ixhz, vzr_ixhz, &
+                            vxr_hxiz, vzr_hxiz, &
+                            memory_pdxvxr_hxhz, &
+                            memory_pdxvzr_hxhz, &
+                            memory_pdxvxr_ixiz, &
+                            memory_pdxvzr_ixiz, &
+                            memory_pdxxxr_hxiz, &
+                            memory_pdxxzr_hxiz, &
+                            memory_pdxxxr_ixhz, &
+                            memory_pdxxzr_ixhz, &
+                            memory_pdzvxr_hxhz, &
+                            memory_pdzvzr_hxhz, &
+                            memory_pdzvxr_ixiz, &
+                            memory_pdzvzr_ixiz, &
+                            memory_pdzxzr_hxiz, &
+                            memory_pdzzzr_hxiz, &
+                            memory_pdzxzr_ixhz, &
+                            memory_pdzzzr_ixhz)
+                    case ('refined-mesh')
+                        call update_wavefield_free_surface(-dt, &
+                            stressxxr_ixiz, stresszzr_ixiz, stressxzr_ixiz, &
+                            stressxxr_hxhz, stresszzr_hxhz, stressxzr_hxhz, &
+                            vxr_ixhz, vzr_ixhz, &
+                            vxr_hxiz, vzr_hxiz, &
+                            memory_pdxvxr_hxhz, &
+                            memory_pdxvzr_hxhz, &
+                            memory_pdxvxr_ixiz, &
+                            memory_pdxvzr_ixiz, &
+                            memory_pdxxxr_hxiz, &
+                            memory_pdxxzr_hxiz, &
+                            memory_pdxxxr_ixhz, &
+                            memory_pdxxzr_ixhz, &
+                            memory_pdzvxr_hxhz, &
+                            memory_pdzvzr_hxhz, &
+                            memory_pdzvxr_ixiz, &
+                            memory_pdzvzr_ixiz, &
+                            memory_pdzxxr_hxiz, &
+                            memory_pdzxzr_hxiz, &
+                            memory_pdzzzr_hxiz, &
+                            memory_pdzxxr_ixhz, &
+                            memory_pdzxzr_ixhz, &
+                            memory_pdzzzr_ixhz)
+                end select
             else
                 call update_wavefield(-dt, &
                     stressxxr_ixiz, stresszzr_ixiz, stressxzr_ixiz, &
@@ -389,6 +457,8 @@ contains
             ! images under a free surface, cell-height scaling on the refined mesh), which makes them
             ! the adjoint of the receiver sampling. Adjacent receivers may add to the same grid points,
             ! hence the serial loop.
+            ! The energy-preserving free surface needs no mirror images.
+            yn_image = yn_free_surface .and. .not. yn_energy_preserving
             do ir = 1, sgmtr%nr
                 if (sgmtr%recr(ir)%weight /= 0) then
                     associate (r => sgmtr%recr(ir))
@@ -399,13 +469,13 @@ contains
                     amp1 = this%seis_vxr%trace(ir)%data(t)*r%weight*0.5*col
                     amp2 = this%seis_vzr%trace(ir)%data(t)*r%weight*0.5*col
                     call add_source_value_2d(vxr_hxiz, r%hx, r%gz, r%interp_hx, r%interp_iz, amp1, amp1, .false., &
-                        yn_free_surface, eta_dz_scaling_i)
+                        yn_image, eta_dz_scaling_i)
                     call add_source_value_2d(vzr_hxiz, r%hx, r%gz, r%interp_hx, r%interp_iz, amp2, amp2, .false., &
-                        yn_free_surface, eta_dz_scaling_i)
+                        yn_image, eta_dz_scaling_i)
                     call add_source_value_2d(vxr_ixhz, r%gx, r%hz, r%interp_ix, r%interp_hz, amp1, amp1, .true., &
-                        yn_free_surface, eta_dz_scaling_h)
+                        yn_image, eta_dz_scaling_h)
                     call add_source_value_2d(vzr_ixhz, r%gx, r%hz, r%interp_ix, r%interp_hz, amp2, amp2, .true., &
-                        yn_free_surface, eta_dz_scaling_h)
+                        yn_image, eta_dz_scaling_h)
                     end associate
                 end if
             end do
@@ -666,6 +736,15 @@ contains
                 tmpzzr = stresszzr_ixiz(i, j) + 0.25*sum(stresszzr_hxhz(i:i + 1, j:j + 1))
                 tmpxzr = stressxzr_ixiz(i, j) + 0.25*sum(stressxzr_hxhz(i:i + 1, j:j + 1))
 
+                if (yn_energy_preserving .and. j <= fs_m) then
+                    tmpxx = tmpxx + correct_rows_x(stressxx_hxhz) - correct_rows_x(prev_stressxx_hxhz)
+                    tmpzz = tmpzz + correct_rows_x(stresszz_hxhz) - correct_rows_x(prev_stresszz_hxhz)
+                    tmpxz = tmpxz + correct_rows_x(stressxz_hxhz) - correct_rows_x(prev_stressxz_hxhz)
+                    tmpxxr = tmpxxr + correct_rows_x(stressxxr_hxhz)
+                    tmpzzr = tmpzzr + correct_rows_x(stresszzr_hxhz)
+                    tmpxzr = tmpxzr + correct_rows_x(stressxzr_hxhz)
+                end if
+
                 strainxx(i, j) = s11(i, j)*tmpxx + s13(i, j)*tmpzz + s15(i, j)*tmpxz
                 strainzz(i, j) = s13(i, j)*tmpxx + s33(i, j)*tmpzz + s35(i, j)*tmpxz
                 strainxz(i, j) = s15(i, j)*tmpxx + s35(i, j)*tmpzz + s55(i, j)*tmpxz
@@ -719,6 +798,13 @@ contains
                 src_vz(i, j) = (0.5*sum(vz_hxiz(i:i + 1, j)) + 0.5*sum(vz_ixhz(i, j:j + 1))) &
                     - (0.5*sum(prev_vz_hxiz(i:i + 1, j)) + 0.5*sum(prev_vz_ixhz(i, j:j + 1)))
                 rec_vz(i, j) = 0.5*sum(vzr_hxiz(i:i + 1, j)) + 0.5*sum(vzr_ixhz(i, j:j + 1))
+
+                if (yn_energy_preserving .and. j <= fs_m) then
+                    src_vx(i, j) = src_vx(i, j) + correct_rows(vx_ixhz) - correct_rows(prev_vx_ixhz)
+                    rec_vx(i, j) = rec_vx(i, j) + correct_rows(vxr_ixhz)
+                    src_vz(i, j) = src_vz(i, j) + correct_rows(vz_ixhz) - correct_rows(prev_vz_ixhz)
+                    rec_vz(i, j) = rec_vz(i, j) + correct_rows(vzr_ixhz)
+                end if
 
             end do
         end do

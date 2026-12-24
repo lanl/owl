@@ -67,7 +67,7 @@ contains
                 end if
             end if
 
-            if (yn_free_surface) then
+            if (yn_free_surface .and. .not. yn_energy_preserving) then
                 ! This is to ensure near surface receivers get correct amplitude
                 !$omp parallel do private(j) schedule(auto)
                 do j = 1, fdhalf
@@ -135,7 +135,11 @@ contains
                         !$omp end parallel do
 
                         call map_irregular_to_regular(snapvx, this, [1, this%nx, 1, this%nz])
-                        call map_irregular_to_regular(snapvz, this, [1, this%nx, 1, this%nz])
+                        if (yn_energy_preserving) then
+                            call map_half_rows_to_regular(vz, this, snapvz)
+                        else
+                            call map_irregular_to_regular(snapvz, this, [1, this%nx, 1, this%nz])
+                        end if
 
 #ifdef _use_hdf5_io_
                         call output_snapshot_hdf5(tidy(dir_snapshot)//'/shot_' &
@@ -198,10 +202,18 @@ contains
 
             ! Wavefield update
             if (yn_free_surface) then
-                call update_wavefield_free_surface(dt, &
-                    stressxx, stresszz, stressxz, vx, vz, &
-                    memory_pdxvx, memory_pdzvx, memory_pdxvz, memory_pdzvz, &
-                    memory_pdxxx, memory_pdzxz, memory_pdxxz, memory_pdzzz)
+                select case (this%free_surface_method)
+                    case ('energy-preserving')
+                        call update_wavefield_free_surface_energy_preserving(dt, &
+                            stressxx, stresszz, stressxz, vx, vz, &
+                            memory_pdxvx, memory_pdzvx, memory_pdxvz, memory_pdzvz, &
+                            memory_pdxxx, memory_pdzxz, memory_pdxxz, memory_pdzzz)
+                    case ('refined-mesh')
+                        call update_wavefield_free_surface(dt, &
+                            stressxx, stresszz, stressxz, vx, vz, &
+                            memory_pdxvx, memory_pdzvx, memory_pdxvz, memory_pdzvz, &
+                            memory_pdxxx, memory_pdzxz, memory_pdxxz, memory_pdzzz)
+                end select
             else
                 call update_wavefield(dt, &
                     stressxx, stresszz, stressxz, vx, vz, &
@@ -210,7 +222,11 @@ contains
             end if
 
             ! Source term
-            call add_source(t)
+            if (yn_energy_preserving) then
+                call add_source_energy_preserving(t)
+            else
+                call add_source(t)
+            end if
 
             if (verbose .and. (mod(t, max(nint(nt/10.0), 1)) == 0 .or. t == 1 .or. t == nt)) then
                 call warn(date_time_compact()//' >> Shot '//num2str(sgmtr%id) &

@@ -120,6 +120,7 @@ contains
                     end if
                     solver_elastic_vhtiort%pml = pml
                     solver_elastic_vhtiort%free_surface = yn_free_surface
+                    solver_elastic_vhtiort%free_surface_method = free_surface_method
                     solver_elastic_vhtiort%dz_max = dz_max
                     solver_elastic_vhtiort%free_surface_dz_refine = free_surface_dz_refine
                     solver_elastic_vhtiort%verbose = verbose
@@ -185,6 +186,8 @@ contains
                     end if
                     solver_elastic_tti%pml = pml
                     solver_elastic_tti%free_surface = yn_free_surface
+                    solver_elastic_tti%free_surface_method = free_surface_method
+                    solver_elastic_tti%medium_average = medium_average
                     solver_elastic_tti%free_surface_dz_refine = free_surface_dz_refine
                     solver_elastic_tti%dz_max = dz_max
                     solver_elastic_tti%file_topo = tidy(file_topo)

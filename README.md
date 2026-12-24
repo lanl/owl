@@ -28,6 +28,9 @@ Algorithm features:
     - The model can have a flat or topographic elastic free surface.
         - In both cases, the mesh will be refined in the near-surface region to properly simulate surface waves.
         - In the topographic free-surface case, a curvilinear mesh with near-surface refinement and support for a high-resolution topography map (up to the grid resolution) will be automatically generated.
+- For the elastic free surface, `OWL` also has an energy-preserving scheme on the regular mesh, as an alternative to near-surface mesh refinement in modeling and FWI.
+    - The [paper](https://doi.org/10.1093/gji/ggag450) describes the mesh refinement, but not the energy-preserving scheme. With the same grid spacing and time step, the energy-preserving scheme simulates surface waves more accurately.
+    - Mesh refinement is the default. Set `free_surface_method = energy-preserving` to use the energy-preserving scheme. See [doc/README.md](doc/README.md#free-surface-and-topography) for details.
 
 - Various misfit functions, including:
     - $L_2$-norm waveform misfit

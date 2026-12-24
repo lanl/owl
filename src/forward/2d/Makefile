@@ -30,6 +30,7 @@ common = \
 	module_parameters.o \
 	module_model.o \
 	module_source_receiver.o \
+	module_free_surface.o \
 	module_utility.o \
 	module_data_processing.o \
 	module_anisotropy.o

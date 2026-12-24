@@ -1,5 +1,5 @@
 !
-! © 2025. Triad National Security, LLC. All rights reserved.
+! © 2025-2026. Triad National Security, LLC. All rights reserved.
 !
 ! This program was produced under U.S. Government contract 89233218CNA000001
 ! for Los Alamos National Laboratory (LANL), which is operated by
@@ -58,7 +58,13 @@ module elastic_tti_2d
         logical :: compx = .true.
         logical :: compz = .true.
 
+        ! Free-surface method: refined-mesh (mirrored fields on a mesh refined near the surface)
+        ! or energy-preserving (one-sided stencils in the first rows of the regular mesh)
+        character(len=24) :: free_surface_method = 'refined-mesh'
         real :: free_surface_dz_refine = 4.0
+        ! Stiffness at the half-integer nodes with the energy-preserving method: arithmetic (average of the neighbors)
+        ! or layered (equivalent medium of two horizontal layers)
+        character(len=24) :: medium_average = 'layered'
         character(len=1024) :: file_topo = ''
         logical :: measure_source_depth_from_surface = .false.
         logical :: measure_receiver_depth_from_surface = .false.

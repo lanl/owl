@@ -32,6 +32,11 @@ submodule(elastic_vhtiort_2d) elastic_vhtiort_2d_fwi_gradient
 #include '../../lib/macro_thomsen_2d.f90'
 #include '../../lib/macro_alkhalifah_tsvankin_2d.f90'
 
+    ! Near the energy-preserving free surface, the integer row j is not midway between the half-integer rows j and
+    ! j + 1. These terms correct the average of the two rows, also averaged in the directions given in the name
+#define correct_rows_x(w) (0.5*(wz_i(j) - 0.5)*sum(w(i:i + 1, j + 1) - w(i:i + 1, j)))
+#define correct_rows(w) ((wz_i(j) - 0.5)*(w(i, j + 1) - w(i, j)))
+
 contains
 
     module subroutine compute_adjoint(this)
@@ -40,6 +45,7 @@ contains
 
         integer :: l, ir
         real :: amp
+        logical :: yn_image
         type(grid2) :: grd
         integer :: i, j, t
 #ifdef _use_hdf5_io_
@@ -154,10 +160,18 @@ contains
 
                 ! -------------- Forward wavefield reconstruction -----------------------
                 if (yn_free_surface) then
-                    call update_wavefield_free_surface(-dt, &
-                        stressxx, stresszz, stressxz, vx, vz, &
-                        memory_pdxvx, memory_pdzvx, memory_pdxvz, memory_pdzvz, &
-                        memory_pdxxx, memory_pdzxz, memory_pdxxz, memory_pdzzz)
+                    select case (this%free_surface_method)
+                        case ('energy-preserving')
+                            call update_wavefield_free_surface_energy_preserving(-dt, &
+                                stressxx, stresszz, stressxz, vx, vz, &
+                                memory_pdxvx, memory_pdzvx, memory_pdxvz, memory_pdzvz, &
+                                memory_pdxxx, memory_pdzxz, memory_pdxxz, memory_pdzzz)
+                        case ('refined-mesh')
+                            call update_wavefield_free_surface(-dt, &
+                                stressxx, stresszz, stressxz, vx, vz, &
+                                memory_pdxvx, memory_pdzvx, memory_pdxvz, memory_pdzvz, &
+                                memory_pdxxx, memory_pdzxz, memory_pdxxz, memory_pdzzz)
+                    end select
                 else
                     call update_wavefield(-dt, &
                         stressxx, stresszz, stressxz, vx, vz, &
@@ -183,6 +197,9 @@ contains
                             do i = 1, nx
                                 snapvx(i, j) = 0.5*sum(vx(i:i + 1, j))
                                 snapvz(i, j) = 0.5*sum(vz(i, j:j + 1))
+                                if (yn_energy_preserving .and. j <= fs_m) then
+                                    snapvz(i, j) = snapvz(i, j) + correct_rows(vz)
+                                end if
                             end do
                         end do
                         !$omp end parallel do
@@ -211,6 +228,9 @@ contains
                             do i = 1, nx
                                 snapvx(i, j) = 0.5*sum(vx(i:i + 1, j))
                                 snapvz(i, j) = 0.5*sum(vz(i, j:j + 1))
+                                if (yn_energy_preserving .and. j <= fs_m) then
+                                    snapvz(i, j) = snapvz(i, j) + correct_rows(vz)
+                                end if
                             end do
                         end do
                         !$omp end parallel do
@@ -233,10 +253,18 @@ contains
 
             ! -------------- Adjoint wavefield backward propagation -----------------------
             if (yn_free_surface) then
-                call update_wavefield_free_surface(-dt, &
-                    stressxxr, stresszzr, stressxzr, vxr, vzr, &
-                    memory_pdxvxr, memory_pdzvxr, memory_pdxvzr, memory_pdzvzr, &
-                    memory_pdxxxr, memory_pdzxzr, memory_pdxxzr, memory_pdzzzr)
+                select case (this%free_surface_method)
+                    case ('energy-preserving')
+                        call update_wavefield_free_surface_energy_preserving(-dt, &
+                            stressxxr, stresszzr, stressxzr, vxr, vzr, &
+                            memory_pdxvxr, memory_pdzvxr, memory_pdxvzr, memory_pdzvzr, &
+                            memory_pdxxxr, memory_pdzxzr, memory_pdxxzr, memory_pdzzzr)
+                    case ('refined-mesh')
+                        call update_wavefield_free_surface(-dt, &
+                            stressxxr, stresszzr, stressxzr, vxr, vzr, &
+                            memory_pdxvxr, memory_pdzvxr, memory_pdxvzr, memory_pdzvzr, &
+                            memory_pdxxxr, memory_pdzxzr, memory_pdxxzr, memory_pdzzzr)
+                end select
             else
                 call update_wavefield(-dt, &
                     stressxxr, stresszzr, stressxzr, vxr, vzr, &
@@ -248,18 +276,20 @@ contains
             ! force source (add_source: mirror images under a free surface, cell-height scaling on the
             ! refined mesh), which makes them the adjoint of the receiver sampling. Adjacent receivers
             ! may add to the same grid points, hence the serial loop over receivers.
+            ! The energy-preserving free surface needs no mirror images.
+            yn_image = yn_free_surface .and. .not. yn_energy_preserving
             do ir = 1, sgmtr%nr
                 if (sgmtr%recr(ir)%weight /= 0) then
                     if (yn_compx) then
                         amp = this%seis_vxr%trace(ir)%data(t)*sgmtr%recr(ir)%weight
                         call add_source_value_2d(vxr, sgmtr%recr(ir)%hx, sgmtr%recr(ir)%gz, &
-                            sgmtr%recr(ir)%interp_hx, sgmtr%recr(ir)%interp_iz, amp, amp, .false., yn_free_surface, &
+                            sgmtr%recr(ir)%interp_hx, sgmtr%recr(ir)%interp_iz, amp, amp, .false., yn_image, &
                             dz_scaling_i)
                     end if
                     if (yn_compz) then
                         amp = this%seis_vzr%trace(ir)%data(t)*sgmtr%recr(ir)%weight
                         call add_source_value_2d(vzr, sgmtr%recr(ir)%gx, sgmtr%recr(ir)%hz, &
-                            sgmtr%recr(ir)%interp_ix, sgmtr%recr(ir)%interp_hz, amp, amp, .true., yn_free_surface, &
+                            sgmtr%recr(ir)%interp_ix, sgmtr%recr(ir)%interp_hz, amp, amp, .true., yn_image, &
                             dz_scaling_h)
                     end if
                 end if
@@ -493,6 +523,11 @@ contains
                 tmpzzr = stresszzr(i, j)
                 tmpxzr = 0.25*sum(stressxzr(i:i + 1, j:j + 1))
 
+                if (yn_energy_preserving .and. j <= fs_m) then
+                    tmpxz = tmpxz + correct_rows_x(stressxz) - correct_rows_x(prev_stressxz)
+                    tmpxzr = tmpxzr + correct_rows_x(stressxzr)
+                end if
+
                 strainxx(i, j) = s11(i, j)*tmpxx + s13(i, j)*tmpzz
                 strainzz(i, j) = s13(i, j)*tmpxx + s33(i, j)*tmpzz
                 strainxz(i, j) = s55(i, j)*tmpxz
@@ -537,6 +572,10 @@ contains
                 rec_vx(i, j) = sum(vxr(i:i + 1, j))
                 src_vz(i, j) = sum(vz(i, j:j + 1)) - sum(prev_vz(i, j:j + 1))
                 rec_vz(i, j) = sum(vzr(i, j:j + 1))
+                if (yn_energy_preserving .and. j <= fs_m) then
+                    src_vz(i, j) = src_vz(i, j) + 2.0*(correct_rows(vz) - correct_rows(prev_vz))
+                    rec_vz(i, j) = rec_vz(i, j) + 2.0*correct_rows(vzr)
+                end if
             end do
         end do
         !$omp end parallel do
