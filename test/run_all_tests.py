@@ -2,7 +2,8 @@
 """
 OWL correctness unit tests – master runner.
 
-Runs all ten tests and produces a summary figure.
+Runs all eleven tests and produces a summary figure. Test 11 runs only if the shared
+libraries of the Python interface are in python/owl.
 
 Usage:
     cd test/
@@ -39,6 +40,9 @@ TEST_DEFS = [
     ('test_free_surface',      'Test 9',  'Free surface: sources\nand receivers near it'),
     ('test_acoustic_free_surface', 'Test 10', 'Acoustic free surface\nvs analytical half-space'),
 ]
+
+if os.path.isfile(os.path.join(HERE, '..', 'python', 'owl', 'libowl2.so')):
+    TEST_DEFS.append(('test_python_interface', 'Test 11', 'Python interface\nvs executables'))
 
 results = []   # list of (name, short, passed, elapsed, detail)
 

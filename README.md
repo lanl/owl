@@ -84,6 +84,16 @@ cd src
 ruby install.rb clean
 ```
 
+To build the Python interface for forward modeling:
+
+```
+cd src
+ruby install.rb python=yes
+pip install -e ../python
+```
+
+See [python/README.md](python/README.md) for its usage.
+
 Several examples are included in the `example` directory. The `test` directory contains unit tests for `OWL`. See [test/README.md](test/README.md) for how to run them.
 
 > **Caution on parameter names.** `OWL`'s parameter names are not interchangeable with those of [`LATTE`](https://github.com/lanl/latte_traveltime) or other packages from the same authors, even where the parameters play the same role. In particular, `OWL` spells directional smoothing, balancing, taper, and filter parameters with an underscore before the axis, e.g., `grad_smooth_x`, `grad_smooth_y`, `grad_smooth_z`, `reg_smooth_x`, `vpvsratio_smooth_x`, whereas `LATTE` uses `grad_smoothx`, `grad_smoothz`, etc. A parameter name that `OWL` does not recognize is silently ignored rather than reported as an error, so a `LATTE`-style name in an `OWL` parameter file has no effect. Please refer to [doc/README.md](doc/README.md) for the complete list of `OWL` parameter names and use caution when adapting parameter files from other packages.

@@ -28,6 +28,8 @@ cd owl/src
 ruby install.rb clean
 ```
 
+`ruby install.rb python=yes` also builds the shared libraries of the Python interface for forward modeling; see [python/README.md](../python/README.md).
+
 You need to install [`FLIT`](https://github.com/lanl/flit) before installing `OWL`. To reproduce examples in the `example` directory, you need to install [`RGM`](https://github.com/lanl/rgm) and [`pymplot`](https://github.com/lanl/pymplot). 
 
 ## Parameters

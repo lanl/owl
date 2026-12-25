@@ -80,8 +80,10 @@ all: makedir $(exec)
 #     fdorder: order of the finite-difference stencils, 2, 4, ..., 14, 16 (default 16)
 #     hdf5io: yes for the HDF5 I/O of models, wavefield snapshots and inversion models (default no)
 #     flitdir: the FLIT directory (default $(HOME)/src/flit)
+#     python: yes for the shared library of the Python interface (default no)
 fdorder ?= 16
 hdf5io ?= no
+python ?= no
 flitdir ?= $(HOME)/src/flit
 
 include $(flitdir)/src/Makefile.in
@@ -118,6 +120,29 @@ $(objdir)/f/%.o : $(PWD)/../%.f90
 $(exec) : $(obj)
 	$(fc) -o $@ $^ $(lflags) $(inc)
 
+# shared library of the Python interface: python=yes, or make so
+#     rpath lets Python load the library without LD_LIBRARY_PATH. It covers only the libraries on the link line,
+#     so libirng, which the HDF5 library needs, must be there
+pydir = $(PWD)/../../../python
+shim = $(objdir)/module_owl_c.f90
+solib = $(pydir)/owl/libowl3.so
+rpath = $(intelroot)/lib:$(mklroot)/lib:$(mpiroot)/lib:$(mpiroot)/lib/release:$(hdf5root)/lib
+
+so: makedir $(solib)
+
+ifeq ($(python), yes)
+all: so
+endif
+
+$(shim) : $(pydir)/generate_shim.py $(pydir)/shim_template.f90 $(wildcard $(PWD)/../../solver/*_3d/interface.f90)
+	python3 $(pydir)/generate_shim.py 3 $@
+
+$(objdir)/module_owl_c.o : $(shim) $(objc) $(obj1) $(obj2) $(obj3)
+	$(fc) -o $@ -c $(fflags) $(inc) $<
+
+$(solib) : $(objc) $(obj1) $(obj2) $(obj3) $(objdir)/module_owl_c.o
+	$(fc) -shared -o $@ $^ $(lflags) -Wl,--no-as-needed -lirng -Wl,-rpath,$(rpath)
+
 # make directory
 makedir:
 	-@mkdir -p $(bindir)
@@ -131,4 +156,4 @@ makedir:
 
 # clean
 clean:
-	-@rm -rf $(objdir) $(moddir)
+	-@rm -rf $(objdir) $(moddir) $(solib)
