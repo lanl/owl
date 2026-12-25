@@ -148,6 +148,17 @@ contains
                             solver_elastic_vhtiort%tiphi = get_model('phi', 0.0)
                             solver_elastic_vhtiort%rho = get_model('rho', 1.0)
 
+                        case ('a-t')
+                            solver_elastic_vhtiort%anisotropy_type = 'a-t'
+                            solver_elastic_vhtiort%vp = get_model('vp')
+                            solver_elastic_vhtiort%vs = get_model('vs')
+                            solver_elastic_vhtiort%tieps = get_model('epsilon', 0.0)
+                            solver_elastic_vhtiort%tieta = get_model('eta', 0.0)
+                            solver_elastic_vhtiort%tigam = get_model('gamma', 0.0)
+                            solver_elastic_vhtiort%tithe = get_model('theta', 0.0)
+                            solver_elastic_vhtiort%tiphi = get_model('phi', 0.0)
+                            solver_elastic_vhtiort%rho = get_model('rho', 1.0)
+
                         case ('cij')
                             solver_elastic_vhtiort%anisotropy_type = 'cij'
                             solver_elastic_vhtiort%c11 = get_model('c11')
@@ -217,6 +228,17 @@ contains
                             solver_elastic_tti%vs = get_model('vs')
                             solver_elastic_tti%tieps = get_model('epsilon', 0.0)
                             solver_elastic_tti%tidel = get_model('delta', 0.0)
+                            solver_elastic_tti%tigam = get_model('gamma', 0.0)
+                            solver_elastic_tti%tithe = get_model('theta', 0.0)
+                            solver_elastic_tti%tiphi = get_model('phi', 0.0)
+                            solver_elastic_tti%rho = get_model('rho', 1.0)
+
+                        case ('a-t')
+                            solver_elastic_tti%anisotropy_type = 'a-t'
+                            solver_elastic_tti%vp = get_model('vp')
+                            solver_elastic_tti%vs = get_model('vs')
+                            solver_elastic_tti%tieps = get_model('epsilon', 0.0)
+                            solver_elastic_tti%tieta = get_model('eta', 0.0)
                             solver_elastic_tti%tigam = get_model('gamma', 0.0)
                             solver_elastic_tti%tithe = get_model('theta', 0.0)
                             solver_elastic_tti%tiphi = get_model('phi', 0.0)

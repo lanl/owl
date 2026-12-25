@@ -418,7 +418,7 @@ contains
             c55, c56, c66
 
         c11 = vp**2*rho
-        c55 = vs**2*rho
+        c44 = vs**2*rho
         c33 = c11/(1 + 2*eps)
         c66 = c44*(1 + 2*gam)
 
