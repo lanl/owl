@@ -273,6 +273,7 @@ contains
                     call readpar_xfloat(file_parameter, 'reg_andf_sigma', param%sigma, 10.0, iter*1.0)
                     call readpar_xfloat(file_parameter, 'reg_andf_powerm', param%powerm, 4.0, iter*1.0)
                     call readpar_xstring(file_parameter, 'reg_andf_aux', file_soraux, '', iter*1.0)
+                    call readpar_xstring(file_parameter, 'reg_andf_coh', file_sorcoh, '', iter*1.0)
                     mr = mt
                     if (file_soraux /= '' .and. file_sorcoh == '') then
                         maux = load(file_soraux, n1, n2, n3)
