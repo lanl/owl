@@ -295,7 +295,7 @@ contains
     end subroutine
 
     !
-    !> Apply regularization to model parameters
+    !> Apply regularization to medium parameters
     !
     subroutine model_regularization
 
@@ -306,7 +306,7 @@ contains
                 call regularize_single_parameter(model_m(i)%array, &
                     model_reg(i)%array, model_name(i), 100.0/(maxval(abs(model_m(i)%array)) + float_tiny), &
                     smooth_inverse=.true.)
-            else
+            else if (.not. any(model_name(i) == ['mt ', 'stf'])) then
                 call regularize_single_parameter(model_m(i)%array, &
                     model_reg(i)%array, model_name(i), 100.0/(maxval(abs(model_m(i)%array)) + float_tiny))
             end if

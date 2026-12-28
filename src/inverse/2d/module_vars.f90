@@ -40,7 +40,10 @@ contains
             allocate (model_reg(1:nmodel))
 
             do i = 1, nmodel
-                call alloc_array(model_reg(i)%array, [1, nz, 1, nx], source=model_m(i)%array)
+                ! Source parameters are not defined on the grid and are not regularized
+                if (.not. any(model_name(i) == ['mt ', 'stf'])) then
+                    call alloc_array(model_reg(i)%array, [1, nz, 1, nx], source=model_m(i)%array)
+                end if
             end do
 
         end if

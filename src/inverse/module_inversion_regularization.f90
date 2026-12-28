@@ -111,10 +111,10 @@ contains
 
         integer :: i
 
-        ! Only model regularization computes the regularized models (model_reg);
-        ! source regularization is not available
+        ! Only model regularization computes the regularized models (model_reg), and
+        ! only for medium parameters; source regularization is not available
         do i = 1, nmodel
-            if (yn_regularize_model) then
+            if (yn_regularize_model .and. .not. any(model_name(i) == ['mt ', 'stf'])) then
                 call add_l2reg_single_parameter(model_reg(i)%array, model_m(i)%array, &
                     model_grad(i)%array, model_name(i))
             end if
