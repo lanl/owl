@@ -179,6 +179,7 @@ contains
         real, intent(in) :: default_value
         logical, intent(in), optional :: smooth_inverse
 
+        logical :: inverse
         integer :: i, n1, n2, n3
         real, allocatable, dimension(:, :, :) :: mt, maux, mcoh, sn, wn
 
@@ -190,6 +191,14 @@ contains
         call readpar_int(file_parameter, 'rankx', rank3, 1)
         call readpar_int(file_parameter, 'ranky', rank2, 1)
         call readpar_int(file_parameter, 'rankz', rank1, 1)
+
+        ! Only the velocities pass smooth_inverse. Read it in its own if block:
+        ! Fortran may evaluate both sides of present(x) .and. x, and reading an
+        ! absent argument stops the program
+        inverse = .false.
+        if (present(smooth_inverse)) then
+            inverse = smooth_inverse
+        end if
 
         do i = 1, size(model_regularization_method)
 
@@ -216,9 +225,9 @@ contains
                     if (reg_smoothz < 0) then
                         call readpar_xfloat(file_parameter, 'reg_smooth_z_'//tidy(name), reg_smoothz, 1.0*dz, iter*1.0)
                     end if
-                    if (present(smooth_inverse) .and. smooth_inverse .and. all(mt /= 0)) then
+                    if (inverse .and. all(mt /= 0)) then
                         mt = 1.0/gauss_filt(1.0/mt, [reg_smoothz/dz, reg_smoothy/dy, reg_smoothx/dx])
-                    else if (present(smooth_inverse) .and. smooth_inverse) then
+                    else if (inverse) then
                         ! Points with zero velocity, e.g., Vs in a fluid, would have an
                         ! infinite slowness. Smooth the slowness of the nonzero points
                         ! alone, i.e., with zero slowness and zero weight elsewhere, and
