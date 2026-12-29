@@ -47,6 +47,8 @@ module mod_anisotropy
     public :: thomsen_to_cij
     public :: alkhalifah_tsvankin_to_cij
     public :: cij_to_sij
+    public :: christoffel2
+    public :: christoffel3
     public :: min_max_phase_velocity_2d
     public :: min_max_phase_velocity_3d
 

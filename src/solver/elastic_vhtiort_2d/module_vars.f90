@@ -24,7 +24,7 @@ module elastic_vhtiort_2d_vars
     use mod_source_receiver, only: source_receiver_geometry
     use mod_utility, only: check_dt_f0
     use mod_source_receiver, only: nkw, add_source_value_2d
-    use mod_anisotropy, only: thomsen_to_cij, alkhalifah_tsvankin_to_cij
+    use mod_anisotropy, only: thomsen_to_cij, alkhalifah_tsvankin_to_cij, christoffel2
     use mod_free_surface
 
     use elastic_vhtiort_2d
@@ -249,6 +249,7 @@ contains
         integer :: i, j, l, refine_nz
         real :: rr, dz_max, rayleigh_wavelength
         real, allocatable, dimension(:, :) :: mdispersion, mstability
+        real :: rdz, rdiag, qv(1:2)
 
         ! Set model
         nx = this%nx
@@ -487,6 +488,31 @@ contains
                 dtstable = min(dtstable, 1.0/(temp*maxv*sqrt(1.0/dx**2 + (fs_sigma/dz)**2)))
             end if
 
+        end if
+
+        if (aniso_param /= 'iso') then
+            ! The shortest waves of the mesh travel along the diagonals of its cells, where the qP wave
+            ! can be faster than along x and z (for delta well above epsilon)
+            !$omp parallel do private(i, j, rdz, rdiag, qv) collapse(2) reduction(min:dtstable)
+            do j = 1, nz
+                do i = 1, nx
+
+                    if (yn_energy_preserving) then
+                        rdz = merge(fs_sigma, 1.0, j <= fs_m)/dz
+                    else if (yn_free_surface) then
+                        rdz = 1.0/min(dz_i(j), dz_h(j))
+                    else
+                        rdz = 1.0/dz
+                    end if
+                    rdiag = sqrt(1.0/dx**2 + rdz**2)
+
+                    call christoffel2(c11(i, j), c13(i, j), 0.0, c33(i, j), 0.0, c55(i, j), rho(i, j), &
+                        1.0/dx/rdiag, rdz/rdiag, qv)
+                    dtstable = min(dtstable, 1.0/(temp*qv(1)*rdiag))
+
+                end do
+            end do
+            !$omp end parallel do
         end if
 
         call warn(date_time_compact()//' Stable dt = '//num2str(dtstable, '(es)') &

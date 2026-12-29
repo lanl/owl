@@ -25,7 +25,7 @@ module elastic_vhtiort_3d_vars
     use mod_source_receiver, only: source_receiver_geometry
     use mod_utility, only: check_dt_f0
     use mod_source_receiver, only: nkw, add_source_value_3d
-    use mod_anisotropy, only: thomsen_to_cij, alkhalifah_tsvankin_to_cij
+    use mod_anisotropy, only: thomsen_to_cij, alkhalifah_tsvankin_to_cij, christoffel3
     use mod_free_surface
 
     use elastic_vhtiort_3d
@@ -270,6 +270,7 @@ contains
         integer :: i, j, k, l, refine_nz
         real :: rr, dz_max, rayleigh_wavelength
         real, allocatable, dimension(:, :, :) :: mdispersion, mstability
+        real :: rdz, rdiag, qv(1:3)
 
         nx = this%nx
         ny = this%ny
@@ -612,6 +613,36 @@ contains
                 dtstable = min(dtstable, 1.0/(temp*maxv*sqrt(1.0/dx**2 + 1.0/dy**2 + (fs_sigma/dz)**2)))
             end if
 
+        end if
+
+        if (aniso_param /= 'iso') then
+            ! The shortest waves of the mesh travel along the diagonals of its cells, where the qP wave
+            ! can be faster than along x, y, and z (for delta well above epsilon). The ranks share the layers
+            !$omp parallel do private(i, j, k, rdz, rdiag, qv) collapse(3) reduction(min:dtstable)
+            do k = rankid_group + 1, nz, nrank_group
+                do j = 1, ny
+                    do i = 1, nx
+
+                        if (yn_energy_preserving) then
+                            rdz = merge(fs_sigma, 1.0, k <= fs_m)/dz
+                        else if (yn_free_surface) then
+                            rdz = 1.0/min(dz_i(k), dz_h(k))
+                        else
+                            rdz = 1.0/dz
+                        end if
+                        rdiag = sqrt(1.0/dx**2 + 1.0/dy**2 + rdz**2)
+
+                        call christoffel3(c11(i, j, k), c12(i, j, k), c13(i, j, k), 0.0, 0.0, 0.0, &
+                            c22(i, j, k), c23(i, j, k), 0.0, 0.0, 0.0, c33(i, j, k), 0.0, 0.0, 0.0, &
+                            c44(i, j, k), 0.0, 0.0, c55(i, j, k), 0.0, c66(i, j, k), rho(i, j, k), &
+                            1.0/dx/rdiag, 1.0/dy/rdiag, rdz/rdiag, qv)
+                        dtstable = min(dtstable, 1.0/(temp*qv(1)*rdiag))
+
+                    end do
+                end do
+            end do
+            !$omp end parallel do
+            dtstable = group_min(dtstable)
         end if
 
         if (rankid_group == 0) then

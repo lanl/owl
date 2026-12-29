@@ -24,7 +24,7 @@ module elastic_tti_2d_vars
     use mod_source_receiver, only: source_receiver_geometry
     use mod_utility, only: check_dt_f0
     use mod_source_receiver, only: nkw, add_source_value_2d
-    use mod_anisotropy, only: thomsen_to_cij, alkhalifah_tsvankin_to_cij, min_max_phase_velocity_2d
+    use mod_anisotropy, only: thomsen_to_cij, alkhalifah_tsvankin_to_cij, min_max_phase_velocity_2d, christoffel2
     use mod_free_surface
 
     use elastic_tti_2d
@@ -379,7 +379,7 @@ contains
         real :: tmpmin, tmpmax
         real, allocatable, dimension(:, :) :: mdispersion, mstability, topo
         real, allocatable, dimension(:) :: stp, rtp
-        real :: dz0, rdz
+        real :: dz0, rdz, rdiag, qv(1:2)
 
         nx = this%nx
         nz = this%nz
@@ -789,6 +789,23 @@ contains
 
             dtstable = 1.0/(temp*maxv*sqrt(1.0/dx**2 + 1.0/dz**2))
             f0clean = minv/max(dx, dz)/7.0
+
+            if (aniso_param /= 'iso') then
+                ! The shortest waves of the mesh travel along the diagonals of its cells, where the qP wave
+                ! can be faster than along the symmetry axes (for delta well above epsilon)
+                rdiag = sqrt(1.0/dx**2 + 1.0/dz**2)
+                !$omp parallel do private(i, j, l, qv) collapse(3) reduction(min:dtstable)
+                do j = 1, nz
+                    do i = 1, nx
+                        do l = -1, 1, 2
+                            call christoffel2(c11(i, j), c13(i, j), c15(i, j), c33(i, j), c35(i, j), c55(i, j), rho(i, j), &
+                                l/dx/rdiag, 1.0/dz/rdiag, qv)
+                            dtstable = min(dtstable, 1.0/(temp*qv(1)*rdiag))
+                        end do
+                    end do
+                end do
+                !$omp end parallel do
+            end if
 
         end if
 

@@ -25,7 +25,7 @@ module elastic_tti_3d_vars
     use mod_source_receiver, only: source_receiver_geometry
     use mod_utility, only: check_dt_f0
     use mod_source_receiver, only: nkw, add_source_value_3d
-    use mod_anisotropy, only: thomsen_to_cij, alkhalifah_tsvankin_to_cij, min_max_phase_velocity_3d
+    use mod_anisotropy, only: thomsen_to_cij, alkhalifah_tsvankin_to_cij, min_max_phase_velocity_3d, christoffel3
     use mod_free_surface
     use mpi_f08
 
@@ -476,7 +476,7 @@ contains
         type(wave_solver_elastic_tti_3d), intent(in) :: this
 
         real :: minv, maxv, dtstable, f0clean, temp
-        integer :: i, j, k, l, refine_nz, ntp
+        integer :: i, j, k, l, m, refine_nz, ntp
         real :: rr, dz_max, rayleigh_wavelength
         real :: tmpmin, tmpmax
         real, allocatable, dimension(:, :, :) :: mdispersion, mstability
@@ -485,7 +485,7 @@ contains
         real, allocatable, dimension(:) :: stp, rtp
         real :: dz0
         real :: wmin, wmax
-        real :: stable_eta_max, rayleigh_vs, rdz
+        real :: stable_eta_max, rayleigh_vs, rdz, rdiag, qv(1:3)
         real, allocatable, dimension(:, :) :: surface_vs
 
         nx = this%nx
@@ -1224,6 +1224,33 @@ contains
 
             dtstable = 1.0/(temp*maxv*sqrt(1.0/dx**2 + 1.0/dy**2 + 1.0/dz**2))
             f0clean = minv/max(dx, dy, dz)/7.0
+
+            if (aniso_param /= 'iso') then
+                ! The shortest waves of the mesh travel along the diagonals of its cells, where the qP wave
+                ! can be faster than along the symmetry axes (for delta well above epsilon)
+                rdiag = sqrt(1.0/dx**2 + 1.0/dy**2 + 1.0/dz**2)
+                !$omp parallel do private(i, j, k, l, m, qv) collapse(3) reduction(min:dtstable)
+                do k = nz1, nz2
+                    do j = ny1, ny2
+                        do i = nx1, nx2
+                            do l = -1, 1, 2
+                                do m = -1, 1, 2
+                                    call christoffel3(c11(i, j, k), c12(i, j, k), c13(i, j, k), c14(i, j, k), c15(i, j, k), c16(i, j, k), &
+                                        c22(i, j, k), c23(i, j, k), c24(i, j, k), c25(i, j, k), c26(i, j, k), &
+                                        c33(i, j, k), c34(i, j, k), c35(i, j, k), c36(i, j, k), &
+                                        c44(i, j, k), c45(i, j, k), c46(i, j, k), &
+                                        c55(i, j, k), c56(i, j, k), &
+                                        c66(i, j, k), &
+                                        rho(i, j, k), l/dx/rdiag, m/dy/rdiag, 1.0/dz/rdiag, qv)
+                                    dtstable = min(dtstable, 1.0/(temp*qv(1)*rdiag))
+                                end do
+                            end do
+                        end do
+                    end do
+                end do
+                !$omp end parallel do
+                dtstable = group_min(dtstable)
+            end if
 
         end if
 
