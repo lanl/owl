@@ -137,6 +137,8 @@ module elastic_vhtiort_2d_vars
     logical :: yn_update_medium = .true.
     logical :: yn_update_source = .false.
 
+    real :: mpml_min_ratio = 0.0
+
 contains
 
     !
@@ -590,6 +592,8 @@ contains
             end do
 
         end if
+
+        mpml_min_ratio = this%mpml_min_ratio
 
     end subroutine prepare_modeling
 

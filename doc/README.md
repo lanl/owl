@@ -282,6 +282,7 @@ The *original* grid describes the files on disk. A *target* grid (see below) can
 | `oz` | float | Origin coordinate in z | `0.0` | no |
 | `oy` | float | Origin coordinate in y | `0.0` | no |
 | `npml` | integer | Number of ADE-CFS-MPML absorbing layers on each absorbing boundary of the computational domain | `15` | no |
+| `mpml_min_ratio` | float | Minimum ratio of the tangential to the normal damping in the absorbing layers on the x and y boundaries, for elastic media; must be nonzero for a high-contrast near surface with a free surface (see [Free surface and topography](#free-surface-and-topography)) | `0.0` | no |
 
 
 #### > Model Grid (target, or resampled)
@@ -459,7 +460,7 @@ For elastic modeling, FWI, and MT inversion, `OWL` can use a free-surface bounda
 | `free_surface_dz_refine` | float | Near-surface vertical mesh-refinement factor for `refined-mesh`; always 1 for `energy-preserving` | `4.0` | no |
 | `dz_max` | float | Upper bound on the vertical grid spacing of the near-surface-refined mesh; read only when `yn_free_surface` is true | `1.5*dz` | no |
 | `medium_average` | string | Stiffness at the half-integer grid points for `energy-preserving` in `elastic-tti` media: `layered` (equivalent medium of two horizontal layers, for strong contrasts), or `arithmetic` (average of the neighboring grid points, less memory in 3-D) | `layered` | no |
-| `file_topo` | string | Topography file for a topographic free surface | `''` | no |
+| `file_topo` | string | Topography file for a topographic free surface; the surface should be flat or flatten gradually in the absorbing layers (see below) | `''` | no |
 | `topo_interp` | string | Interpolation method for the topography file | `cubic` | no |
 | `measure_source_depth_from_surface` | logical | Treat source z values as depths below the free surface | `.false.` | no |
 | `measure_receiver_depth_from_surface` | logical | Treat receiver z values as depths below the free surface | `.false.` | no |
@@ -477,6 +478,10 @@ The free-surface methods are:
 The `OWL` paper ([Gao et al., 2026](https://doi.org/10.1093/gji/ggag450)) describes `refined-mesh`, but not `energy-preserving`. `refined-mesh` is the default and reproduces the results of the paper. With the same grid spacing and `dt`, `energy-preserving` simulates surface waves more accurately.
 
 Both methods support modeling, FWI, and MT inversion. In a synthetic inversion test, use the same method to model the data and to invert them.
+
+For modeling and FWI with a free surface and a high-contrast near surface, especially with high Vp/Vs ratios, **`mpml_min_ratio` must be nonzero to ensure stability**, for example `mpml_min_ratio = 0.1`. With the default `0.0`, the wavefield can grow without limit in the absorbing layers on the x and y boundaries. A larger value also increases the reflections from these layers, so keep `0.0` for models without such contrasts.
+
+For modeling and FWI with topography, it is better to **keep the surface flat in the absorbing layers on the x and y boundaries, or to let its slope decrease gradually to zero there**. A slope that continues through these layers can cause instability. `file_topo` should therefore cover these layers, that is, at least `npml + 1` grid points beyond each side of the model.
 
 #### > Energy-Preserving Free Surface
 

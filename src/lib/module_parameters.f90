@@ -156,6 +156,8 @@ module mod_parameters
     character(len=24) :: medium_average = 'layered'
     logical :: yn_save_mesh = .false.
 
+    real :: mpml_min_ratio = 0.0
+
     !==========================================================================
     ! Data
 
@@ -513,6 +515,7 @@ contains
         call readpar_logical(file_parameter, 'source_vertical_to_surface', source_vertical_to_surface, .false.)
         call readpar_logical(file_parameter, 'receiver_vertical_to_surface', receiver_vertical_to_surface, .false.)
         call readpar_logical(file_parameter, 'yn_save_mesh', yn_save_mesh, .false.)
+        call readpar_float(file_parameter, 'mpml_min_ratio', mpml_min_ratio, 0.0)
 
         call readpar_string(file_parameter, 'dp_dir_top_mute_time', dir_topmute_time, '')
         call readpar_float(file_parameter, 'dp_top_mute_vel', topmute_vel, -1.0)

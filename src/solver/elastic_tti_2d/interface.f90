@@ -82,6 +82,8 @@ module elastic_tti_2d
         logical :: yn_update_medium = .true.
         logical :: yn_update_source = .false.
 
+        real :: mpml_min_ratio = 0.0
+
     contains
 
         procedure, public :: forward => compute_forward

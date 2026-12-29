@@ -1,5 +1,5 @@
 !
-! © 2025. Triad National Security, LLC. All rights reserved.
+! © 2025-2026. Triad National Security, LLC. All rights reserved.
 !
 ! This program was produced under U.S. Government contract 89233218CNA000001
 ! for Los Alamos National Laboratory (LANL), which is operated by
@@ -350,6 +350,9 @@ contains
         else
             call compute_damping_profile_ratio
         end if
+
+        dampratio_left = max(dampratio_left, mpml_min_ratio)
+        dampratio_right = max(dampratio_right, mpml_min_ratio)
 
         ! allocate memory for coefficient arrays
         call alloc_array(axii, [nx1, nx2, nz1, nz2])

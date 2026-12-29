@@ -367,6 +367,8 @@ module elastic_tti_3d_vars
     logical :: yn_update_medium = .true.
     logical :: yn_update_source = .false.
 
+    real :: mpml_min_ratio = 0.0
+
 contains
 
     !
@@ -1419,6 +1421,8 @@ contains
             end do
 
         end if
+
+        mpml_min_ratio = this%mpml_min_ratio
 
         ! Split traces into group processes
         call alloc_array(trace_range, [0, nrank_group - 1, 1, 2])

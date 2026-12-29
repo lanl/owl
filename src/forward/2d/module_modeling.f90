@@ -114,6 +114,7 @@ contains
                         solver_elastic_vhtiort%snaps = regspace(snaps(1), snaps(2), snaps(3))
                     end if
                     solver_elastic_vhtiort%pml = pml
+                    solver_elastic_vhtiort%mpml_min_ratio = mpml_min_ratio
                     solver_elastic_vhtiort%free_surface_dz_refine = free_surface_dz_refine
                     solver_elastic_vhtiort%dz_max = dz_max
                     solver_elastic_vhtiort%free_surface = yn_free_surface
@@ -178,6 +179,7 @@ contains
                         solver_elastic_tti%snaps = regspace(snaps(1), snaps(2), snaps(3))
                     end if
                     solver_elastic_tti%pml = pml
+                    solver_elastic_tti%mpml_min_ratio = mpml_min_ratio
                     solver_elastic_tti%free_surface_dz_refine = free_surface_dz_refine
                     solver_elastic_tti%dz_max = dz_max
                     solver_elastic_tti%free_surface = yn_free_surface
